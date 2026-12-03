@@ -1,0 +1,30 @@
+node_modules/
+.venv/
+.cache/
+__pycache__/
+*.pyc
+*.egg-info/
+data/
+dist/
+build/
+release/
+packaging/resources/
+*.log
+.env
+.doc-plans/
+
+# Local Cloudflare Tunnel credentials and account certificates.
+/tunnel/credentials/
+/tunnel/*.json
+/tunnel/*.pem
+
+# Android machine-local SDK paths, caches and signing keys.
+/android/.gradle/
+/android/local.properties
+*.keystore
+*.jks
+
+# Local knowledge documents and deployment configuration
+/knowledge/user*/
+/outputs/
+/tunnel/config.yml

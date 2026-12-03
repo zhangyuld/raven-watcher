@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'">
+  <title>渡鸦远程桌面</title>
+  <link rel="stylesheet" href="./setup.css">
+  <script src="./setup.js" defer></script>
+</head>
+<body>
+  <header class="window-bar" aria-label="窗口控制">
+    <button type="button" data-action="minimize" aria-label="最小化窗口">−</button>
+    <button type="button" data-action="maximize" aria-label="最大化或还原窗口">□</button>
+    <button type="button" data-action="hide" aria-label="隐藏到系统托盘">×</button>
+  </header>
+  <main>
+    <img src="../assets/raven.png" width="56" height="56" alt="">
+    <h1>渡鸦远程桌面</h1>
+    <form>
+      <label for="address">服务地址</label>
+      <input id="address" placeholder="https://你的渡鸦域名" required spellcheck="false" maxlength="2048">
+      <label for="mode">界面模式</label>
+      <select id="mode">
+        <option value="local">本地界面（默认）</option>
+        <option value="web">网页兼容模式</option>
+      </select>
+      <p id="mode-help">使用客户端内置的界面，连接主机获取数据。</p>
+      <button>连接</button>
+      <p role="status" id="result"></p>
+    </form>
+  </main>
+</body>
+</html>

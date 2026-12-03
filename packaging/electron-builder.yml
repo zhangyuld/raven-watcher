@@ -1,0 +1,57 @@
+appId: local.raven.watcher
+productName: 渡鸦
+electronDist: node_modules/electron/dist
+directories:
+  output: release/${version}
+files:
+  - desktop/**/*
+  - '!desktop/wails-host/**'
+  - '!desktop/wails-remote/**'
+  - package.json
+asar: true
+beforePack: ./packaging/stage-desktop-resources.cjs
+extraResources:
+  - from: packaging/resources/pet-node
+    to: pet-node
+  - from: knowledge/builtin
+    to: knowledge/builtin
+  - from: frontend/dist
+    to: frontend/dist
+  - from: packaging/resources/backend
+    to: backend
+  - from: packaging/resources/python
+    to: python
+  - from: tools
+    to: tools
+    filter:
+      - '**/*'
+      - '!__pycache__/**'
+      - '!**/*.pyc'
+      - '!pydeps/**'
+      - '!generated/**'
+      - '!tools.json'
+      - '!web_search.py'
+      - '!fetch_url.py'
+      - '!current_time.py'
+      - '!README.md'
+      - '!rules.md'
+  - from: packaging/resources/tool-deps
+    to: tools/pydeps
+  - from: packaging/resources/generated-tools
+    to: tools/generated
+  - from: skills
+    to: skills
+win:
+  icon: desktop/assets/raven.ico
+  executableName: Raven-Watcher
+  target:
+    - target: nsis
+      arch: [x64]
+  signExecutable: false
+nsis:
+  include: packaging/uninstall.nsh
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+artifactName: Raven-Watcher-${version}-${arch}-Setup.${ext}

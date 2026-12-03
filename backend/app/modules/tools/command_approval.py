@@ -1,0 +1,151 @@
+"""One-use approval requests from a single managed Python tool process."""
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from functools import partial
+import hmac
+import json
+from pathlib import Path
+import re
+from secrets import token_hex
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class CommandRequest(BaseModel):
+    """The exact process request displayed to the local administrator."""
+
+    model_config = ConfigDict(extra="forbid")
+    script: str = Field(min_length=1, max_length=4000)
+    executable: str = Field(min_length=1, max_length=4000)
+    arguments: list[str] = Field(max_length=256)
+    cwd: str = Field(min_length=1, max_length=4000)
+    standard_environment: bool = False
+
+
+def routine_command(command: CommandRequest) -> tuple[str, str, tuple, tuple] | None:
+    """Group only recognized queries from the same executable and working directory."""
+    if not command.standard_environment:
+        return None
+    program = Path(command.executable)
+    name = program.name.casefold().removesuffix(".exe")
+    args = command.arguments
+    family = None
+    if name == "git" and args:
+        options = {
+            "status": {"--short", "-s", "--branch", "-b", "--porcelain", "--porcelain=v1", "--porcelain=v2",
+                       "--untracked-files=no", "-uno"},
+            "log": {"--oneline", "--no-decorate", "--decorate", "--no-color"},
+            "diff": {"--stat", "--name-only", "--name-status", "--cached", "--staged", "--no-ext-diff",
+                     "--no-textconv", "--no-color"},
+        }
+        operation = args[0]
+        safe_diff = operation != "diff" or {"--no-ext-diff", "--no-textconv"} <= set(args[1:])
+        if args == ["--version"] or (operation in options and safe_diff and all(
+            arg in options[operation] or (operation == "log" and re.fullmatch(r"-[1-9][0-9]{0,2}", arg))
+            for arg in args[1:]
+        )):
+            family = "git"
+    if name == "node" and args and Path(args[0]) == program.parent / "node_modules" / "npm" / "bin" / "npm-cli.js":
+        if args[1:] in (["--version"], ["-v"], ["list", "--depth=0"], ["ls", "--depth=0"]):
+            family = "npm"
+    if name == "pwsh" and len(args) == 4 and [value.casefold() for value in args[:3]] == [
+        "-noprofile", "-noninteractive", "-command"
+    ] and args[3].casefold() in {"get-location", '$psversiontable.psversion.tostring()'}:
+        family = "pwsh"
+    if not family:
+        return None
+    try:
+        executable = program.stat()
+        working = Path(command.cwd).stat()
+        fingerprint = (executable.st_dev, executable.st_ino, executable.st_size, executable.st_mtime_ns)
+        if family == "npm":
+            entry = Path(args[0]).stat()
+            fingerprint += (entry.st_dev, entry.st_ino, entry.st_size, entry.st_mtime_ns)
+        return family, command.cwd, (str(program), *fingerprint), (working.st_dev, working.st_ino)
+    except OSError:
+        return None
+
+
+CommandConfirmation = Callable[[CommandRequest, str], Awaitable[bool]]
+FileExport = Callable[[str, str], Awaitable[None]]
+
+
+@asynccontextmanager
+async def command_approval_channel(confirm: CommandConfirmation, purpose: str,
+                                   export_file: FileExport | None = None) -> AsyncIterator[dict[str, str]]:
+    """Bind a private loopback channel to the lifetime of just this tool invocation."""
+    secret = token_hex(32)
+    pending: set[asyncio.Task] = set()
+    serial = asyncio.Lock()
+    closing = False
+
+    async def receive(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Handle one bounded, authenticated command request on each connection."""
+        try:
+            data = json.loads(await asyncio.wait_for(reader.readline(), 5))
+            supplied = data.pop("token", "")
+            if not isinstance(supplied, str) or not hmac.compare_digest(supplied, secret):
+                return
+            operation = data.pop("operation", "command")
+            if operation == "command":
+                command = CommandRequest.model_validate(data)
+                if not all(Path(item).is_absolute() for item in (command.script, command.executable, command.cwd)):
+                    return
+                action = partial(confirm, command, purpose)
+            elif (operation == "export" and export_file and set(data) == {"source", "destination"}
+                  and all(isinstance(value, str) and 0 < len(value) <= 4000 for value in data.values())):
+                action = partial(export_file, data["source"], data["destination"])
+            else:
+                return
+            async with serial:
+                decision = asyncio.create_task(action())
+                disconnected = asyncio.create_task(reader.read(1))
+                try:
+                    await asyncio.wait((decision, disconnected), return_when=asyncio.FIRST_COMPLETED)
+                    if disconnected.done():
+                        return
+                    try:
+                        result = decision.result()
+                        writer.write(b"allow\n" if operation == "export" or result else b"deny\n")
+                    except (ValueError, OSError) as error:
+                        if operation != "export":
+                            raise
+                        writer.write(json.dumps({"error": str(error)[:800]}, ensure_ascii=False).encode("utf-8") + b"\n")
+                    await writer.drain()
+                finally:
+                    for child in (decision, disconnected):
+                        child.cancel()
+                    await asyncio.gather(decision, disconnected, return_exceptions=True)
+        except (ValueError, TypeError, AttributeError, OSError, asyncio.TimeoutError):
+            return
+        finally:
+            writer.close()
+
+    def connected(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Track accepted connections before shutdown can race their first request."""
+        if closing or len(pending) >= 8:
+            writer.close()
+            return
+        task = asyncio.create_task(receive(reader, writer))
+        pending.add(task)
+
+        def release(done: asyncio.Task) -> None:
+            """Also close sockets whose request task was cancelled before it began."""
+            writer.close()
+            pending.discard(done)
+
+        task.add_done_callback(release)
+
+    server = await asyncio.start_server(connected, "127.0.0.1", 0, limit=65536)
+    try:
+        yield {"RAVEN_COMMAND_APPROVAL": str(server.sockets[0].getsockname()[1]), "RAVEN_COMMAND_TOKEN": secret}
+    finally:
+        closing = True
+        server.close()
+        tasks = list(pending)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await server.wait_closed()

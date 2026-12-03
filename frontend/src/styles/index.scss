@@ -1,0 +1,42 @@
+:root { font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; color: var(--text-primary); background: var(--surface); --surface: #fff; --surface-muted: #f7f8fa; --surface-hover: #f0f0f0; --text-primary: #171717; --line: #e5e5e5; --text-muted: #737373; --graph-stroke: #999; --user-bubble: #e8f2ff; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+.page { max-width: 1040px; padding: 36px 44px; margin: 0 auto;
+  h1 { margin: 0 0 8px; font-size: 28px; font-weight: 600; }
+  .intro { color: var(--text-muted); margin-bottom: 28px; line-height: 1.8; }
+}
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 24px; margin-bottom: 20px;
+  h2 { margin-top: 0; font-size: 17px; }
+}
+.error { color: var(--el-color-danger); white-space: pre-wrap; line-height: 1.6; }
+.muted { color: var(--text-muted); font-size: 13px; line-height: 1.8; }
+.actions { display: flex; align-items: center; gap: 12px; margin-top: 20px; }
+
+/* Thin muted scrollbars retain their native scroll and keyboard behavior. */
+* { scrollbar-width: thin; scrollbar-color: rgba(155, 155, 155, .16) transparent; &::-webkit-scrollbar { width: 6px; height: 6px; } &::-webkit-scrollbar-track { background: transparent; } &::-webkit-scrollbar-thumb { border-radius: 8px; background: rgba(155, 155, 155, .16); &:hover { background: rgba(145, 145, 145, .28); } } }
+.el-scrollbar__bar { opacity: .25; .el-scrollbar__thumb { background-color: #b5b5b5; opacity: .2; &:hover { opacity: .35; } } }
+
+/* Palette variables also cover teleported Element Plus dialogs and the fullscreen SVG. */
+html.dark { --surface: #1b1b1b; --surface-muted: #242424; --surface-hover: #303030; --text-primary: #e7e7e7; --line: #383838; --text-muted: #a3a3a3; --graph-stroke: #999; --user-bubble: #20364e; --el-bg-color: var(--surface); --el-bg-color-overlay: #242424; --el-fill-color-blank: var(--surface); --el-text-color-primary: var(--text-primary); --el-text-color-regular: #c9c9c9; --el-border-color: var(--line); color-scheme: dark; }
+body { color: var(--text-primary); background: var(--surface); }
+/* Logo variants follow the same root palette during preview, persistence and rollback. */
+.raven-logo-dark { display: none; }
+html.dark { .raven-logo-light { display: none; } .raven-logo-dark { display: inline-block; } }
+html.dark .hljs { color: #dcdcdc; background: var(--surface-muted); .hljs-keyword, .hljs-selector-tag { color: #d19aee; } .hljs-string, .hljs-attr { color: #98c379; } .hljs-number, .hljs-literal { color: #e5c07b; } .hljs-comment { color: #969b98; } }
+
+html.dark .hljs { .hljs-title, .hljs-name, .hljs-section { color: #61afef; } .hljs-built_in, .hljs-symbol, .hljs-bullet { color: #e5c07b; } .hljs-meta, .hljs-variable { color: #c678dd; } .hljs-addition { color: #9be9a8; background: #143523; } .hljs-deletion { color: #ff8080; background: #361a1a; } }
+:root { --workbench-window-bar-height: 36px; }
+/* Keep drawer actions below the app window controls in the Electron layout. */
+body:has(.window-bar) .el-drawer__header.management-drawer-header {
+  padding-top: calc(var(--el-drawer-padding-primary, 20px) + var(--workbench-window-bar-height));
+}
+.management-drawer-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: env(safe-area-inset-bottom);
+  > .el-button { margin: 0; }
+  > .el-button:last-child { margin-inline-start: auto; }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "git_workflow_commit",
+  "description": "调用 git-workflow 技能的预置脚本 git_workflow.py 执行提交（commit --repo <路径> --message <信息> --all）。只做薄封装，不重写 Git 逻辑，返回脚本退出码、stdout 与 stderr。",
+  "version": "6fb1c9eb1144",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Absolute path to the local Git repository"
+      },
+      "message": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "message",
+      "repo"
+    ]
+  },
+  "enabled": false,
+  "access": "admin"
+}

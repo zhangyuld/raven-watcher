@@ -1,0 +1,21 @@
+{
+  "name": "git_inspect",
+  "description": "只读解析本地 git 仓库的 .git 目录，纯标准库实现 rev-parse（HEAD/分支）、log/rev-list（提交链）、reflog、status（工作区改动，解析 .git/index 与工作区文件哈希比对）。不调用 git 命令，不改动仓库。ls-remote 等远程查询不在范围内，需另用 web_fetch。默认仓库",
+  "version": "8a0c7393062d",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Absolute path to the local Git repository"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "repo"
+    ]
+  },
+  "enabled": false,
+  "access": "admin"
+}

@@ -1,0 +1,41 @@
+appId: local.raven.watcher.remote
+productName: 渡鸦远程桌面
+electronDist: node_modules/electron/dist
+directories:
+  output: release/remote/${version}
+extraMetadata:
+  main: desktop/remote-client/main.cjs
+files:
+  - desktop/remote-client/**/*
+  - frontend/dist/**/*
+  - desktop/pet-manager.cjs
+  - desktop/task-notifier.cjs
+  - desktop/pet-tooltip.cjs
+  - desktop/window-controls.cjs
+  - desktop/open-document.cjs
+  - desktop/assets/raven.ico
+  - desktop/assets/raven.png
+  - desktop/assets/raven-dark.png
+asar: true
+beforePack: ./packaging/stage-remote-pet.cjs
+extraResources:
+  - from: packaging/resources/pet-node
+    to: pet-node
+  - from: packaging/resources/pet-package/node_modules
+    to: pet-package/node_modules
+  - from: node_modules/electron/dist
+    to: pet-electron
+win:
+  icon: desktop/assets/raven.ico
+  executableName: Raven-Watcher-Remote
+  signExecutable: false
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  include: packaging/uninstall.nsh
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+artifactName: Raven-Watcher-Remote-${version}-${arch}-Setup.${ext}
