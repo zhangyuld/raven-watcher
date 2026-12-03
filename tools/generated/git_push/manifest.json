@@ -1,0 +1,28 @@
+{
+  "name": "git_push",
+  "description": "把本地仓库当前分支（或指定分支）的提交推送到远程。参数：repo（仓库路径，必填）、remote（默认 origin）、branch（默认当前分支）。用 git -C repo push remote HEAD:refs/heads/<branch> 执行，返回 JSON 结果。",
+  "version": "931444aa1e70",
+  "parameters": {
+    "properties": {
+      "branch": {
+        "description": "要推送的分支，默认当前分支",
+        "type": "string"
+      },
+      "repo": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Absolute path to the local Git repository"
+      },
+      "remote": {
+        "description": "远程名称，默认 origin",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ],
+    "type": "object"
+  },
+  "enabled": false,
+  "access": "admin"
+}

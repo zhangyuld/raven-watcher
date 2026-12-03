@@ -1,0 +1,4 @@
+__pycache__/
+data/workflows/
+data/*.lock
+data/.exclusions.lock

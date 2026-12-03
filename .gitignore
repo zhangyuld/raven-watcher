@@ -1,0 +1,6 @@
+
+
+# Local knowledge documents and deployment configuration
+/knowledge/user*/
+/outputs/
+/tunnel/config.yml

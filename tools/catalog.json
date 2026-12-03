@@ -1,0 +1,1347 @@
+{
+  "tools": [
+    {
+      "name": "read_spreadsheet",
+      "display_name": "读取表格",
+      "description": "读取本地 xlsx、xls 或 csv 文件。返回工作表名称和行数据。大表可用 offset 加 limit 分段读取。",
+      "script": "read_spreadsheet.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "表格文件路径，例如 报告/账单.xlsx；相对路径基于当前账户工作目录，也支持绝对路径或 ~ 开头的路径，后缀为 .xlsx、.xls 或 .csv",
+            "maxLength": 4000
+          },
+          "sheet": {
+            "type": "string",
+            "description": "要读取的工作表名称。csv 忽略此项；不填则读取全部工作表",
+            "maxLength": 4000
+          },
+          "limit": {
+            "type": "integer",
+            "description": "每个工作表最多返回的行数，默认 200，最大 2000",
+            "minimum": 1,
+            "maximum": 2000
+          },
+          "offset": {
+            "type": "integer",
+            "description": "从第几行开始读（0 起），如读 201-400 行传 200；配合 limit 分段读取大表",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "write_spreadsheet",
+      "display_name": "写入表格",
+      "description": "把二维行数据写入本地 xlsx、xls 或 csv。mode=overwrite（默认）覆盖写入；mode=append 追加到表末尾（合并多个月份文件、往现有台账里加行时用它；.xls 不支持追加）。用户未指定保存目录时保存到当前账户的渡鸦工作目录（由运行时提供）；只给文件名（相对路径）会自动保存到该目录。xlsx 覆盖模式只覆盖同名工作表并保留其他工作表。",
+      "script": "write_spreadsheet.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "要写入的文件路径，后缀决定格式：.xlsx、.xls 或 .csv。只给文件名时保存到 渡鸦工作目录",
+            "maxLength": 4000
+          },
+          "sheet": {
+            "type": "string",
+            "description": "工作表名称，默认 Sheet1。csv 忽略此项",
+            "maxLength": 4000
+          },
+          "rows": {
+            "type": "array",
+            "description": "二维数组，第一行通常是表头。例如 [[\"姓名\",\"数量\"],[\"苹果\",2]]",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "maxItems": 100000
+          },
+          "mode": {
+            "type": "string",
+            "description": "overwrite=覆盖（默认）；append=追加到表末尾，如往已有台账追加新行",
+            "maxLength": 4000,
+            "enum": [
+              "overwrite",
+              "append"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "query_express",
+      "display_name": "快递查询",
+      "description": "按快递网的方式查询物流。会先访问首页取得 cookie，再识别快递公司并查询轨迹。未指定公司时自动尝试识别结果。",
+      "script": "query_express.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "快递单号，只含字母、数字和短横线",
+            "maxLength": 4000
+          },
+          "company": {
+            "type": "string",
+            "description": "快递公司代码，如 jtexpress。不填则自动识别",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "query_ip",
+      "display_name": "IP查询",
+      "description": "查询当前网络的公网 IPv4 地址。",
+      "script": "query_ip.py",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "query_location",
+      "display_name": "当前位置",
+      "description": "查询省份和城市。默认根据当前网络的公网 IP，也可以用 ip 参数查询指定的 IPv4 地址。",
+      "script": "query_location.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string",
+            "description": "要查询的 IPv4 地址，如 223.5.5.5；不填则查当前网络",
+            "maxLength": 4000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "query_weather",
+      "display_name": "天气查询",
+      "description": "查询天气网的当前天气，或 7 天、15 天、30 天预报。先打开城市页面并用正则提取当前实况，多日预报再读取该页使用的数据。city 必须是城市拼音，例如合肥是 hefei。 日常天气和泛信息查询优先使用 web_search，本工具用于用户明确要求结构化天气时。网站失败时改用通用搜索，不编造数据。",
+      "script": "query_weather.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "city": {
+            "type": "string",
+            "description": "天气网城市拼音，例如 hefei、beijing、shanghai",
+            "maxLength": 4000
+          },
+          "days": {
+            "type": "string",
+            "description": "预报范围：today、7、15、30。默认 today",
+            "maxLength": 4000,
+            "enum": [
+              "today",
+              "7",
+              "15",
+              "30"
+            ]
+          }
+        },
+        "required": [
+          "city"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "read_document",
+      "display_name": "读取文档",
+      "description": "读取本地 doc、docx、pdf、html、odt、rtf、md 或 txt，转成纯文本段落。不要把原始文件发给模型。",
+      "script": "read_document.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "文档的绝对路径或 ~ 开头的路径",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "write_document",
+      "display_name": "写入 Word 文档",
+      "description": "把纯文本段落写成 Word 文档（.docx），支持样式：行首 # 到 ###### 生成对应级别的 Word 标题（导航窗格和目录可识别），**文字** 生成加粗；空行分隔段落。mode=overwrite（默认）覆盖写入；mode=append 追加到文档末尾（文件不存在则新建，已有样式保留）。内容较长（如超过 5000 字）时务必分多次调用：首次默认写入，之后每次传 mode=append 追加一段，避免单次参数过长导致写入失败。每次写完会自动读回校验，内容不一致会明确报错。txt / md / html / 代码等文本文件请改用 write_text，不要再绕道 python-docx 设置样式。用户未指定保存目录时保存到当前账户的渡鸦工作目录（由运行时提供）；只给文件名（相对路径）会自动保存到该目录。",
+      "script": "write_document.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "要写入的 Word 文档路径，必须带 .docx 后缀。只给文件名时保存到 渡鸦工作目录",
+            "maxLength": 4000
+          },
+          "text": {
+            "type": "string",
+            "description": "正文，段落之间用空行分隔。样式写法：行首 # ~ ###### 是标题（级别 1-6），**文字** 是加粗",
+            "maxLength": 100000
+          },
+          "mode": {
+            "type": "string",
+            "description": "overwrite=覆盖（默认）；append=追加到文档末尾，长文分段写入或在已有文档后接续时用它",
+            "maxLength": 4000,
+            "enum": [
+              "overwrite",
+              "append"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "write_text",
+      "display_name": "写入文本文件",
+      "description": "把文本原样写入本地文件：txt、md、html、js、css、py、json 等任意文本/代码文件。内容逐字写入，缩进、空行原样保留，不做段落处理。mode=overwrite（默认）覆盖写入；mode=append 追加到文件末尾（文件不存在则新建）。内容较长（如超过 5000 字）时分多次调用追加，避免单次参数过长。每次写完会自动读回逐字校验。Word 文档（.docx）请改用 write_document。用户未指定保存目录时保存到当前账户的渡鸦工作目录（由运行时提供）。",
+      "script": "write_text.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "目标文件路径，后缀决定文件类型（如 .txt、.md、.js、.css、.html、.json）。只给文件名时保存到 渡鸦工作目录",
+            "maxLength": 4000
+          },
+          "text": {
+            "type": "string",
+            "description": "要写入的完整文本内容，原样写入",
+            "maxLength": 100000
+          },
+          "mode": {
+            "type": "string",
+            "description": "overwrite=覆盖（默认）；append=追加到文件末尾",
+            "maxLength": 4000,
+            "enum": [
+              "overwrite",
+              "append"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "list_dir",
+      "display_name": "列出目录",
+      "description": "列出目录里的条目。可按名称 / 修改时间 / 大小排序，默认排除隐藏项，可限制返回条数。",
+      "script": "list_dir.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "目录路径，默认用户主目录；支持 ~ 开头",
+            "maxLength": 4000
+          },
+          "sort_by": {
+            "type": "string",
+            "description": "排序字段：name、time 或 size，默认 name",
+            "maxLength": 4000,
+            "enum": [
+              "name",
+              "time",
+              "size"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "最多返回多少条，默认 100，上限 1000",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "是否包含隐藏项（以 . 开头），默认 false"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "find_files",
+      "display_name": "查找文件",
+      "description": "按文件名在目录树里递归查找。pattern 含 * 或 ? 时按 glob 匹配名，否则按文件名子串（忽略大小写）。结果按最近修改排序，默认跳过隐藏与常见大目录。",
+      "script": "find_files.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "根目录，默认用户主目录；支持 ~ 开头",
+            "maxLength": 4000
+          },
+          "pattern": {
+            "type": "string",
+            "description": "匹配规则：含 * 或 ? 时按 glob，否则为文件名子串，如 *.xlsx、报表",
+            "maxLength": 4000
+          },
+          "limit": {
+            "type": "integer",
+            "description": "最多返回多少条，默认 50，上限 200",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "type": {
+            "type": "string",
+            "description": "只匹配某种类型：file、dir 或 symlink",
+            "maxLength": 4000
+          },
+          "depth": {
+            "type": "integer",
+            "description": "向下最多几层，默认 6，越大越慢",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "skip_hidden": {
+            "type": "boolean",
+            "description": "是否跳过隐藏目录，默认 true"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "file_info",
+      "display_name": "文件信息",
+      "description": "获取文件 / 目录 / 链接的元信息：类型、大小、可读大小、修改 / 创建 / 访问时间、权限、属主属组、是否可读写等。",
+      "script": "file_info.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "目标路径，支持 ~ 开头",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "delete_file",
+      "display_name": "删除文件",
+      "description": "删除工作空间里的单个文件。path 只能传工作空间内的相对路径，不支持递归删除和批量删除；目录、符号链接会拒绝。删除前建议先用 find_files 或 list_dir 确认文件存在。",
+      "script": "delete_file.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "要删除的文件路径，必须是当前账户的渡鸦工作目录（由运行时提供） 内的相对路径（如 报告/9月.docx），不支持绝对路径、~ 开头路径、通配符和目录",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": false,
+      "risk": "high",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "read_text_file",
+      "display_name": "读取文本文件",
+      "description": "读取 log、json、txt、md、go、js、css、html 等文本类文件的一段内容。自动探测编码，识别二进制。可按行窗口读取（默认从头，tail 为 true 时读末尾），可加行号。",
+      "script": "read_text_file.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "目标文件路径，支持 ~ 开头",
+            "maxLength": 4000
+          },
+          "start_line": {
+            "type": "integer",
+            "description": "从第几行开始（1 起），默认 1",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "max_lines": {
+            "type": "integer",
+            "description": "最多返回多少行，默认 1000，上限 5000",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "tail": {
+            "type": "boolean",
+            "description": "为 true 时改为读文件末尾 max_lines 行，适合看日志尾部"
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "输出字数上限，默认 12000，上限 16000",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "line_numbers": {
+            "type": "boolean",
+            "description": "是否在每行前加行号，默认 false"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "lunar_date",
+      "display_name": "农历日期",
+      "description": "获取今天的农历日期。返回农历年（数字、干支、生肖）、农历月日数值键（lunar_month / lunar_day / lunar_leap）与展示文本，可加 date 参数指定某天。",
+      "script": "lunar_date.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "指定公历日期 YYYY-MM-DD；不填则取今天",
+            "maxLength": 4000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "draw_chart",
+      "display_name": "绘制图表",
+      "description": "将数据生成折线图、柱状图或饼图 PNG，保存到渡鸦工作目录并返回文件入口。",
+      "script": "draw_chart.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "图表类型：line 折线图、bar 柱状图、pie 饼图",
+            "maxLength": 4000,
+            "enum": [
+              "line",
+              "bar",
+              "pie"
+            ]
+          },
+          "labels": {
+            "type": "array",
+            "description": "类目名列表：line/bar 作为 X 轴类目，pie 作为每块的名称，如 [\"一月\",\"二月\",\"三月\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1
+          },
+          "series": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "values"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 100
+                    }
+                  },
+                  "required": [
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 30
+              }
+            ]
+          },
+          "values": {
+            "type": "array",
+            "description": "pie 的数值列表（非负数），与 labels 一一对应，如 [3200,1800,600]",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "maxItems": 100
+          },
+          "title": {
+            "type": "string",
+            "description": "图表标题，显示在图片顶部，如 2025年月度销售额",
+            "maxLength": 4000
+          },
+          "width": {
+            "type": "integer",
+            "description": "图片宽度，默认 880，范围 480-1200",
+            "minimum": 480,
+            "maximum": 1200
+          },
+          "height": {
+            "type": "integer",
+            "description": "图片高度，默认 520，范围 360-800",
+            "minimum": 360,
+            "maximum": 800
+          }
+        },
+        "required": [
+          "type",
+          "labels"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "run_python",
+      "display_name": "运行Python脚本",
+      "description": "在本机运行一个 Python 脚本文件，返回退出码、stdout 和 stderr。把生成的脚本放在账户工作目录，脚本不能修改技能目录。要执行外部命令时，使用 subprocess.run 的参数列表和 shell=False，并填写 purpose 说明脚本用途。每次直接调用都暂停等待管理员批准。普通 Python 文件写入仍限于账户工作目录与系统临时目录。脚本输出不会自动转成聊天附件。",
+      "script": "run_python.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "要运行的脚本路径，例如 脚本/处理.py；相对路径基于当前账户工作目录，也支持绝对路径或 ~ 开头（任意扩展名均可）",
+            "maxLength": 4000
+          },
+          "args": {
+            "type": "array",
+            "description": "传给脚本的命令行参数列表",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2000
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "脚本总超时（含等待审批），主程序聊天内默认为 900 秒",
+            "minimum": 5,
+            "maximum": 1800
+          },
+          "purpose": {
+            "type": "string",
+            "description": "说明脚本的实际用途，供用户审批外部命令时查看",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": false,
+      "risk": "high",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "calc_table",
+      "display_name": "统计汇总",
+      "description": "对表格做分组聚合统计（分类汇总）：按 group_by 列分组，对 metrics 列做 sum/avg/max/min/count/distinct_count，可用 where 过滤、排序、取前 N。适合「按类别统计金额」「按月汇总数量」「去掉退款后合计」这类问题，数字不经过模型，结果准确。想「按日期分组」时，group_by 里用 {\"column\":\"日期\",\"date_bucket\":\"month\"} 可按 年/季/月/周/日 归桶汇总。用之前建议先用 probe_table 看清表头和列名。xlsx/xls/csv 都支持；不把整张表读进对话，大表也能秒算。",
+      "script": "calc_table.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "表格路径，如 报告/账单.xlsx",
+            "maxLength": 4000
+          },
+          "group_by": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "column": {
+                    "type": "string"
+                  },
+                  "date_bucket": {
+                    "type": "string",
+                    "enum": [
+                      "year",
+                      "quarter",
+                      "month",
+                      "week",
+                      "day"
+                    ]
+                  }
+                },
+                "required": [
+                  "column"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "column": {
+                          "type": "string"
+                        },
+                        "date_bucket": {
+                          "type": "string",
+                          "enum": [
+                            "year",
+                            "quarter",
+                            "month",
+                            "week",
+                            "day"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "column"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "maxItems": 100
+              }
+            ],
+            "description": "分组列名（列名或数组），如 [\"类别\"]；按日期分组用对象 {\"column\":\"日期\",\"date_bucket\":\"month\"}，date_bucket 可选 year/quarter/month/week/day（也接受 年/季/月/周/日）；不传则整表汇总成一行"
+          },
+          "metrics": {
+            "type": "array",
+            "description": "聚合指标，如 [{\"column\":\"金额\",\"func\":\"sum\",\"as\":\"总金额\"}]，func 可选 sum/avg/max/min/count/distinct_count；不传则只统计行数",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "func": {
+                  "type": "string",
+                  "enum": [
+                    "sum",
+                    "avg",
+                    "max",
+                    "min",
+                    "count",
+                    "distinct_count"
+                  ]
+                },
+                "as": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "func"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 2000
+          },
+          "where": {
+            "type": "array",
+            "description": "过滤条件，如 [{\"column\":\"类型\",\"op\":\"ne\",\"value\":\"退款\"}]，op 支持 eq/ne/contains/gt/gte/lt/lte/not_empty",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "eq",
+                    "ne",
+                    "contains",
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte",
+                    "not_empty"
+                  ]
+                },
+                "value": {}
+              },
+              "required": [
+                "column",
+                "op"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 2000
+          },
+          "sort_by": {
+            "type": "string",
+            "description": "按哪个输出列排序，如 \"总金额\"；配 order=asc/desc",
+            "maxLength": 4000
+          },
+          "top": {
+            "type": "integer",
+            "description": "只返回排序后的前 N 组，如 10",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "sheet": {
+            "type": "string",
+            "description": "工作表名，不传默认第一个",
+            "maxLength": 4000
+          },
+          "header_row": {
+            "type": "integer",
+            "description": "表头所在行号（从 1 数），不传自动探测；建议先用 probe_table 确认",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "probe_table",
+      "display_name": "探测表格",
+      "description": "探测一张表格的结构：自动找表头在哪一行、每列的类型（数字/文本/日期）、非空与空值数量、示例值，并预览前几行。拿到陌生表格（尤其导出的、表头不在第一行的）先调这个，再用 calc_table 统计或 read_spreadsheet 读取，避免盲读整表。",
+      "script": "probe_table.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "表格路径，如 报告/账单.xlsx",
+            "maxLength": 4000
+          },
+          "sheet": {
+            "type": "string",
+            "description": "工作表名，不传默认第一个",
+            "maxLength": 4000
+          },
+          "sample": {
+            "type": "integer",
+            "description": "预览数据行数，默认 5，最多 20",
+            "minimum": 1,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "filter_table",
+      "display_name": "筛选表格",
+      "description": "按条件筛选表格的行，把符合的行（保留所有列、不做聚合）另存为新表。适合「挑出金额大于 100 的记录」「只要某个门店的行」这类需求。where 里的条件全部满足才保留；结果默认存到当前账户的渡鸦工作目录（由运行时提供）。",
+      "script": "filter_table.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "源表格路径，如 报告/账单.xlsx",
+            "maxLength": 4000
+          },
+          "where": {
+            "type": "array",
+            "description": "筛选条件（全部满足才保留），如 [{\"column\":\"金额\",\"op\":\"gt\",\"value\":100}]，op 支持 eq/ne/contains/gt/gte/lt/lte/not_empty",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "eq",
+                    "ne",
+                    "contains",
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte",
+                    "not_empty"
+                  ]
+                },
+                "value": {}
+              },
+              "required": [
+                "column",
+                "op"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 2000
+          },
+          "columns": {
+            "type": "array",
+            "description": "只保留这些列（列名或列标数组）；不传则保留所有列",
+            "items": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "maxItems": 2000
+          },
+          "out_path": {
+            "type": "string",
+            "description": "结果保存路径，后缀 .xlsx/.xls/.csv；不传存到工作空间「源名_筛选」",
+            "maxLength": 4000
+          },
+          "out_sheet": {
+            "type": "string",
+            "description": "结果工作表名，默认「筛选结果」；csv 忽略",
+            "maxLength": 4000
+          },
+          "sheet": {
+            "type": "string",
+            "description": "源工作表名，不传默认第一个",
+            "maxLength": 4000
+          },
+          "header_row": {
+            "type": "integer",
+            "description": "表头所在行号（从 1 数），不传自动探测",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "limit": {
+            "type": "integer",
+            "description": "最多写出多少行（保护上限），默认 100000",
+            "minimum": 1,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "path",
+          "where"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "pivot_table",
+      "display_name": "透视表",
+      "description": "透视表 / 交叉表：按行维度 × 列维度交叉汇总一个数值（二维分类汇总）。适合「按月份 × 类别 汇总金额」「按门店 × 商品 统计数量」这类问题，数字不经过模型、结果准确。行/列维度支持按日期归桶（年/季/月/周/日）。会同时把结果连同行列合计另存成一张透视表。",
+      "script": "pivot_table.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "表格路径，如 报告/账单.xlsx",
+            "maxLength": 4000
+          },
+          "row": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "column": {
+                    "type": "string"
+                  },
+                  "date_bucket": {
+                    "type": "string",
+                    "enum": [
+                      "year",
+                      "quarter",
+                      "month",
+                      "week",
+                      "day"
+                    ]
+                  }
+                },
+                "required": [
+                  "column"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "description": "行维度，普通列写 {\"column\":\"类别\"}；按日期归桶写 {\"column\":\"日期\",\"date_bucket\":\"month\"}，date_bucket 可选 year/quarter/month/week/day"
+          },
+          "col": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "column": {
+                    "type": "string"
+                  },
+                  "date_bucket": {
+                    "type": "string",
+                    "enum": [
+                      "year",
+                      "quarter",
+                      "month",
+                      "week",
+                      "day"
+                    ]
+                  }
+                },
+                "required": [
+                  "column"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "description": "列维度，写法同 row，如 {\"column\":\"门店\"} 或 {\"column\":\"日期\",\"date_bucket\":\"quarter\"}"
+          },
+          "value": {
+            "type": "string",
+            "description": "被聚合的数值列，如「金额」；func 为 count 时可省略",
+            "maxLength": 4000
+          },
+          "func": {
+            "type": "string",
+            "description": "聚合方式 sum/avg/max/min/count/distinct_count，默认 sum",
+            "maxLength": 4000,
+            "enum": [
+              "sum",
+              "avg",
+              "max",
+              "min",
+              "count",
+              "distinct_count"
+            ]
+          },
+          "where": {
+            "type": "array",
+            "description": "过滤条件，如 [{\"column\":\"类型\",\"op\":\"ne\",\"value\":\"退款\"}]，op 支持 eq/ne/contains/gt/gte/lt/lte/not_empty",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "eq",
+                    "ne",
+                    "contains",
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte",
+                    "not_empty"
+                  ]
+                },
+                "value": {}
+              },
+              "required": [
+                "column",
+                "op"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 2000
+          },
+          "sheet": {
+            "type": "string",
+            "description": "工作表名，不传默认第一个",
+            "maxLength": 4000
+          },
+          "header_row": {
+            "type": "integer",
+            "description": "表头所在行号（从 1 数），不传自动探测",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "out_path": {
+            "type": "string",
+            "description": "透视结果保存路径，后缀 .xlsx/.xls/.csv；不传存到工作空间「源名_透视」",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "path",
+          "row",
+          "col"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "lookup_table",
+      "display_name": "关联对账",
+      "description": "按主键关联两张表：merge 是 VLOOKUP 式把右表的列带到左表（如给订单表补上客户信息）；reconcile 是对账，找出两表各自多出/缺失的主键，给了数值列还会逐键比对差异（如核对两边金额是否一致）。结果另存为新表。",
+      "script": "lookup_table.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "left_path": {
+            "type": "string",
+            "description": "左表路径（主表），如 报告/订单.xlsx",
+            "maxLength": 4000
+          },
+          "right_path": {
+            "type": "string",
+            "description": "右表路径（要关联/核对的表）",
+            "maxLength": 4000
+          },
+          "left_key": {
+            "type": "string",
+            "description": "左表用来匹配的主键列（列名或列标）",
+            "maxLength": 4000
+          },
+          "right_key": {
+            "type": "string",
+            "description": "右表用来匹配的主键列（列名或列标）",
+            "maxLength": 4000
+          },
+          "mode": {
+            "type": "string",
+            "description": "merge=把右表的列带到左表（默认）；reconcile=对账，找出多出与缺失的主键",
+            "maxLength": 4000
+          },
+          "bring": {
+            "type": "array",
+            "description": "merge 专用：从右表带哪些列（列名数组）；不传则带右表除主键外的全部列",
+            "items": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "maxItems": 2000
+          },
+          "left_value": {
+            "type": "string",
+            "description": "reconcile 专用：左表要逐键比对的数值列（如左表金额）",
+            "maxLength": 4000
+          },
+          "right_value": {
+            "type": "string",
+            "description": "reconcile 专用：右表要逐键比对的数值列（如右表金额），与 left_value 成对使用",
+            "maxLength": 4000
+          },
+          "out_path": {
+            "type": "string",
+            "description": "结果保存路径，后缀 .xlsx/.xls/.csv；不传存到工作空间（merge→源名_关联，reconcile→源名_对账）",
+            "maxLength": 4000
+          },
+          "left_sheet": {
+            "type": "string",
+            "description": "左表工作表名，不传默认第一个",
+            "maxLength": 4000
+          },
+          "right_sheet": {
+            "type": "string",
+            "description": "右表工作表名，不传默认第一个",
+            "maxLength": 4000
+          },
+          "left_header_row": {
+            "type": "integer",
+            "description": "左表表头行号（从 1 数），不传自动探测",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "right_header_row": {
+            "type": "integer",
+            "description": "右表表头行号（从 1 数），不传自动探测",
+            "minimum": 1,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "left_path",
+          "right_path",
+          "left_key",
+          "right_key"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "dedupe_table",
+      "display_name": "查重去重",
+      "description": "查重 / 去重：按指定列（不给则按整行）找出重复行。mode=report 只报告有哪些重复、各在原表第几行；mode=remove 每组保留一条、导出去重后的新表。适合「找出重复的订单号」「同一个人只留一条」这类需求。",
+      "script": "dedupe_table.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "表格路径，如 报告/名单.xlsx",
+            "maxLength": 4000
+          },
+          "keys": {
+            "type": "array",
+            "description": "判定重复看哪些列（列名或列标数组），如 [\"订单号\"]；不传则按整行判重",
+            "items": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "maxItems": 2000
+          },
+          "mode": {
+            "type": "string",
+            "description": "remove=去重导出新表（默认）；report=只报告重复、不写文件",
+            "maxLength": 4000
+          },
+          "keep": {
+            "type": "string",
+            "description": "remove 时每组保留 first（默认，第一条）还是 last（最后一条）",
+            "maxLength": 4000
+          },
+          "out_path": {
+            "type": "string",
+            "description": "去重结果保存路径，后缀 .xlsx/.xls/.csv；不传存到工作空间「源名_去重」",
+            "maxLength": 4000
+          },
+          "sheet": {
+            "type": "string",
+            "description": "工作表名，不传默认第一个",
+            "maxLength": 4000
+          },
+          "header_row": {
+            "type": "integer",
+            "description": "表头所在行号（从 1 数），不传自动探测",
+            "minimum": 1,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    },
+    {
+      "name": "clean_table",
+      "display_name": "清洗表格",
+      "description": "清洗表格：去掉单元格首尾空格（含全角空格）、把「看起来就是数字」的文本转成真数值（去千分位/货币符，但身份证、卡号、编号 007 这类保持文本）、按需统一日期为 YYYY-MM-DD、删掉整行皆空的行与整列皆空的列，另存为一张干净的新表。适合处理系统导出的脏表，清洗后再用 calc_table / pivot_table 统计更准。",
+      "script": "clean_table.py",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "源表格路径，如 报告/导出.xlsx",
+            "maxLength": 4000
+          },
+          "trim": {
+            "type": "boolean",
+            "description": "去掉每个单元格首尾空格（含全角空格），默认 true"
+          },
+          "to_number": {
+            "type": "boolean",
+            "description": "把文本数字保守地转成数值，默认 true；编号/身份证/带百分号的会保持文本"
+          },
+          "date_columns": {
+            "type": "array",
+            "description": "要统一成 YYYY-MM-DD 的日期列（列名或列标数组）；不传则不动日期",
+            "items": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "maxItems": 2000
+          },
+          "drop_empty_rows": {
+            "type": "boolean",
+            "description": "删掉整行皆空的行，默认 true"
+          },
+          "drop_empty_cols": {
+            "type": "boolean",
+            "description": "删掉表头与数据都空的整列，默认 false"
+          },
+          "sheet": {
+            "type": "string",
+            "description": "源工作表名，不传默认第一个",
+            "maxLength": 4000
+          },
+          "header_row": {
+            "type": "integer",
+            "description": "表头所在行号（从 1 数），不传自动探测",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "out_path": {
+            "type": "string",
+            "description": "结果保存路径，后缀 .xlsx/.xls/.csv；不传存到工作空间「源名_清洗」",
+            "maxLength": 4000
+          },
+          "out_sheet": {
+            "type": "string",
+            "description": "结果工作表名，默认「清洗结果」；csv 忽略",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "enabled": true,
+      "risk": "normal",
+      "origin": "用户提供的工具源码，经渡鸦 Raven-Watcher 适配；使用说明见 tools/README.md"
+    }
+  ]
+}
