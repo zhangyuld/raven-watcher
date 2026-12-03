@@ -1,0 +1,11 @@
+[
+  { "from": "knowledge/builtin", "to": "knowledge/builtin" },
+  { "from": "frontend/dist", "to": "frontend/dist" },
+  { "from": "backend", "to": "backend", "filter": ["app/**/*", "requirements-lock.txt", "!**/__pycache__/**", "!**/*.pyc"] },
+  {
+    "from": "tools", "to": "tools",
+    "filter": ["**/*", "!__pycache__/**", "!**/*.pyc", "!pydeps/**", "!generated/**", "!tools.json", "!web_search.py", "!fetch_url.py", "!current_time.py", "!README.md", "!rules.md"]
+  },
+  { "to": "tools/generated" },
+  { "from": "skills", "to": "skills" }
+]

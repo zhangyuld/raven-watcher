@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="wails-options" content="noautoinject">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'">
+  <title>渡鸦主机</title>
+  <link rel="stylesheet" href="/host.css">
+  <script src="/wails/ipc.js" defer></script>
+  <script src="/wails/runtime.js" defer></script>
+  <script src="/host.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>渡鸦主机</h1>
+    <p id="status" role="status">正在启动…</p>
+    <button id="retry" type="button" hidden>重试</button>
+    <button id="hide" type="button">隐藏到托盘</button>
+  </main>
+</body>
+</html>

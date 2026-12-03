@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="wails-options" content="noautoinject">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'">
+  <title>渡鸦远程桌面</title>
+  <link rel="stylesheet" href="/raven-setup.css">
+  <script src="/wails/ipc.js" defer></script>
+  <script src="/wails/runtime.js" defer></script>
+  <script src="/raven-setup.js" defer></script>
+</head>
+<body>
+  <header class="window-bar" aria-label="窗口控制" data-wails-drag>
+    <button type="button" data-action="WindowMinimise" aria-label="最小化窗口" data-wails-no-drag>−</button>
+    <button type="button" data-action="WindowToggleMaximise" aria-label="最大化或还原窗口" data-wails-no-drag>□</button>
+    <button type="button" data-action="WindowHide" aria-label="隐藏到系统托盘" data-wails-no-drag>×</button>
+  </header>
+  <main>
+    <img src="/raven-logo.png" width="56" height="56" alt="">
+    <h1>渡鸦远程桌面</h1>
+    <form>
+      <label for="address">服务地址</label>
+      <input id="address" placeholder="https://你的渡鸦域名" required spellcheck="false" maxlength="2048">
+      <button>连接</button>
+      <button type="button" id="open-web">在浏览器中打开</button>
+      <p role="status" id="result"></p>
+    </form>
+  </main>
+</body>
+</html>

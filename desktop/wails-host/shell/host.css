@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; font: 15px sans-serif, "Segoe UI", "Microsoft YaHei"; }
+body { display: grid; min-height: 100vh; margin: 0; place-items: center; background: Canvas; color: CanvasText; }
+main { box-sizing: border-box; width: min(100%, 440px); padding: 24px; }
+h1 { margin: 0 0 20px; font-size: 25px; }
+p { line-height: 1.6; }
+button { padding: 7px 18px; font: inherit; }

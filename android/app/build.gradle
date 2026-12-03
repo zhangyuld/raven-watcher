@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+
+android {
+    namespace 'com.ravenwatcher.mobile'
+    compileSdk 35
+    buildFeatures { buildConfig true; compose true }
+    defaultConfig {
+        applicationId 'com.ravenwatcher.mobile'
+        minSdk 24
+        targetSdk 35
+        versionCode 11
+        versionName appVersion
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        debug { storeFile file('../../.cache/android/raven-debug.keystore') }
+    }
+    buildTypes { release { minifyEnabled false } }
+}
+
+kotlin { jvmToolchain(17) }
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.05.00')
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    implementation 'org.commonmark:commonmark:0.33.0'
+    implementation 'org.commonmark:commonmark-ext-gfm-tables:0.33.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Raven Watcher Remote",
+  "outputfilename": "Raven-Watcher-Remote",
+  "frontend:dir": "dist",
+  "frontend:install": "",
+  "frontend:build": "",
+  "author": { "name": "Raven-Watcher" },
+  "info": {
+    "productName": "渡鸦远程桌面",
+    "productVersion": "1.1.0",
+    "comments": "渡鸦远程桌面"
+  }
+}

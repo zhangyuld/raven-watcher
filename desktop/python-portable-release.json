@@ -1,0 +1,9 @@
+{
+  "version": "3.12.16",
+  "sha256": "96694b50dcfde13d56e40346ddaa552a9cd650290e9b933cecf83c1d82226960",
+  "sources": [
+    "https://mirrors.aliyun.com/github/releases/astral-sh/python-build-standalone/20261124/cpython-3.12.16%2B20261124-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+    "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+  ],
+  "folder": "portable-3.12.16-20261124"
+}

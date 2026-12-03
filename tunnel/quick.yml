@@ -1,0 +1,2 @@
+# Explicit Quick Tunnel config: no named tunnel, account certificate or credentials.
+url: http://127.0.0.1:8765
