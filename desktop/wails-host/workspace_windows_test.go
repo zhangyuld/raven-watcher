@@ -59,8 +59,29 @@ func TestLocalWorkspaceChat(t *testing.T) {
 	call(http.MethodGet, "/settings", "", backend.token, http.StatusUnauthorized)
 	call(http.MethodGet, "/session/credentials", "", runtime.Token, http.StatusForbidden)
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer wails-fixture" {
-			http.Error(w, "bad fixture request", 400)
+		if r.Header.Get("Authorization") != "Bearer wails-fixture" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var input struct {
+			Model  string `json:"model"`
+			Stream bool   `json:"stream"`
+		}
+		if json.NewDecoder(r.Body).Decode(&input) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.URL.Path == "/v1/responses" {
+			if input.Model != "responses-fixture" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"OK\"}]}]}}\n\n")
+			return
+		}
+		if !input.Stream {
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"OK"}}]}`)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -193,6 +214,30 @@ func TestLocalWorkspaceChat(t *testing.T) {
 	if err := json.Unmarshal(remote(http.MethodGet, "/remote/session", "", "", "", desktopCookie, http.StatusOK).Body.Bytes(), &desktopRuntime); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("RemoteModelVerification", func(t *testing.T) {
+		for _, sample := range []struct {
+			model, mode, key, detail string
+			status                   int
+		}{
+			{"responses-fixture", "responses", "", "验证成功", http.StatusOK},
+			{"fixture", "responses", "", "Responses 不受支持（HTTP 404）", http.StatusBadRequest},
+			{"fixture", "chat_completions", "", "Chat Completions 验证成功", http.StatusOK},
+			{"fixture", "responses", "invalid", "密钥无效或已失效", http.StatusBadRequest},
+		} {
+			body, err := json.Marshal(map[string]any{"command": "testConnection", "params": map[string]any{
+				"connection": map[string]any{"id": "default", "name": "Wails fixture", "base_url": fake.URL + "/v1",
+					"model": sample.model, "model_mode": sample.mode, "timeout": 20},
+				"apiKey": sample.key,
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := remote(http.MethodPost, "/remote/rpc", string(body), desktopRuntime.CSRF, "", desktopCookie, sample.status)
+			if !strings.Contains(response.Body.String(), sample.detail) {
+				t.Fatalf("%s %s returned %s", sample.model, sample.mode, response.Body)
+			}
+		}
+	})
 	var desktopRun struct {
 		ID string `json:"id"`
 	}

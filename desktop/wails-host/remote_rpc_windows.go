@@ -52,6 +52,12 @@ func (gateway *remoteGateway) rpc(w http.ResponseWriter, r *http.Request, identi
 	}
 	value, err := input.run(r.Context(), process)
 	if err != nil {
+		var failure *backendJSONError
+		if input.Command == "testConnection" && errors.As(err, &failure) &&
+			(failure.status == http.StatusBadRequest || failure.status == http.StatusBadGateway) {
+			writeWorkspaceError(w, failure.status, failure.detail)
+			return
+		}
 		writeWorkspaceError(w, http.StatusBadRequest, "远程操作失败，请检查配置后重试")
 		return
 	}

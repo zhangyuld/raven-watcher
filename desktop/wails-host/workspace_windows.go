@@ -173,6 +173,14 @@ func writeWorkspaceError(w http.ResponseWriter, status int, detail string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"detail": detail})
 }
 
+// backendJSONError preserves a bounded error from a private backend route.
+type backendJSONError struct {
+	status int
+	detail string
+}
+
+func (failure *backendJSONError) Error() string { return failure.detail }
+
 // backendJSON performs private RPCs using fixed routes owned by the Go process.
 func backendJSON(ctx context.Context, process *backendProcess, method, route string, value any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 605*time.Second)
@@ -207,7 +215,7 @@ func backendJSON(ctx context.Context, process *backendProcess, method, route str
 			Detail string `json:"detail"`
 		}
 		if json.Unmarshal(raw, &failure) == nil && failure.Detail != "" && len(failure.Detail) <= 4000 {
-			return nil, errors.New(failure.Detail)
+			return nil, &backendJSONError{status: response.StatusCode, detail: failure.Detail}
 		}
 		return nil, errors.New("本地后端请求失败")
 	}
