@@ -14,9 +14,17 @@ RunManager将任务开始/结束、工具开始/完成/失败与耗时、失败�
 
 代码映射：backend/app/modules/providers、runs、prompts、web；基础存储见 infrastructure/storage.py，HTTP 装配见 main.py。
 
+### Responses 原生能力
+
+单人 Responses 会话用当前模型读取本轮消息和必要的近期历史，返回结构化意图。生成与分析图片、整理提示词、网页搜索和普通回复分别路由，意图不明确时追问，识别失败时提示重试。分类请求不调用工具。实际图片附件随模型请求发送，视觉能力以任务返回结果为准。
+
+识别为生图时，通过当前 Responses 连接调用原生工具，同一请求的重复图片去重。收到有效 PNG、JPEG 或 WebP 并保存为账户产物后才标记完成。仅返回文字、缺少图片或上游失败均显示失败并可重试。错误诊断保留上游提供的结构化事件类型、错误码、未完成原因和请求 ID。
+
+识别为网页搜索时优先请求供应商原生搜索。上游在返回流事件前拒绝原生搜索请求时，重试时移除该工具，提示按适用 Skills、渡鸦内置工具的顺序处理。对话的原生生图使用当前连接。
+
 ## 布局/结构
 2026-10-30：modules/chat/drafts.py统一管理未发送输入的验证、本地表和认证API。GET /chat-drafts返回按会话归属的text/references/revision，PUT /chat-drafts/{id}写入或以空内容删除，__new__映射未归属会话的临时草稿。保留空白/换行，限制正文100000字符与最多128个能力引用，拒绝未知字段和已删除会话；草稿不进入Storage.messages、提示词、检索或长期记忆提取。POST /runs新增可选draft_revision，只在reserve_turn成功后消费匹配版本，失败不清理；旧调用不提供该字段时不影响草稿。
-LangGraph AgentGraph 是 Agent 主执行引擎；AgentState 定义消息、Schema、模型轮数、复核标记、调用计数和来源。LangChain CompatibleChatModel（BaseChatModel）管理原生异步模型调用、AIMessageChunk 和消息；LangChain Tools 管工具绑定与 ainvoke。Provider 只适配底层 Chat Completions 传输、连接测试和模型目录；RunManager 保留任务所有权、事件投影、部分落盘和取消。prompt service 组装人格、技能与历史，Storage 保存业务数据。
+LangGraph AgentGraph 是 Agent 主执行引擎；AgentState 定义消息、Schema、模型轮数、复核标记、调用计数和来源。LangChain CompatibleChatModel（BaseChatModel）管理原生异步模型调用、AIMessageChunk 和消息；LangChain Tools 管工具绑定与 ainvoke。Provider 适配 Responses 和 Chat Completions 传输、连接测试和模型目录；RunManager 保留任务所有权、事件投影、部分落盘和取消。prompt service 组装人格、技能与历史，Storage 保存业务数据。
 
 ### 记忆与图谱
 RunManager 通过 CognitionService 注册 memory_search、graph_search 的运行内异步处理器；LangChain Tools 统一适配，与 knowledge_search 一起在工具刷新后保留，通用工具关闭不会被检索工具反向开启。只注册全局启用且有有效已确认事实的域，RunInput.use_memory/use_graph=false 可按轮排除。实际引用先落库再发送 citations 事件。

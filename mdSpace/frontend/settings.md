@@ -103,8 +103,9 @@ WelcomeForm 由 GeneralSettings 组合，modelValue 为多行 welcome_message，
 
 2026-10-28：通用传输从 settings/api/transport.ts 迁至 http/request.ts、http/sse.ts；api/settings 只提供本域入口，固定桥接委托 api/desktop。ModelSelect 已被对话与设置稳定共用，移至 components/model；其余表单继续留在 views/settings/components，tabs.ts/defaults.ts 留在设置业务域。
 
-## 待确认项
-Responses 适配属于后续增强。
+## 模型协议与验证
+
+模型连接优先验证 Responses 的流式文本聊天。仅在明确返回 404、405 或 501 表示不支持 Responses 时，继续验证 Chat Completions。鉴权、限流和连接失败保留具体提示。验证只测试聊天，图片输入、网页搜索和生图在执行任务时按需调用。模型模式随已验证的配置保存。
 
 ### 变更记录
 - 2026-10-28：完成 Vue 3 职责目录拆分，解除通用传输对设置业务的依赖，保留路由、草稿和密钥修复交互。

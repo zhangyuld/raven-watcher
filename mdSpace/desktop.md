@@ -12,6 +12,12 @@ Go 和 Electron 可相互导入全量账号备份。管理员可整站恢复，�
 
 主机 `dist` 在 `release/wails-host/<版本>/` 生成单个安装 EXE，向导支持自选目录和装完运行。`pack` 生成同级的 `win-unpacked/` 目录版。Remote 在 `release/wails-remote/<版本>/` 生成双击即用的单个 EXE。 [构建说明](../packaging/BUILD.md#生成-wails-主机目录和安装包)
 
+### 主窗口与 Remote 请求
+
+主机和 Remote 的普通窗口采用轻微圆角。Windows 11 优先请求系统圆角，系统调用不可用时使用按 DPI 调整的小圆角窗口区域，最大化时解除区域裁剪。
+
+桌面文件请求和远程网关仅转发非空的 Range，保留整文件读取与合法分段下载。Remote 模型验证使用主服务的测试结果。远程网关保留模型测试中主服务返回的受控状态与详情，使前端能识别 Responses 不受支持并按策略验证 Chat Completions。更新该逻辑需要部署到 Remote 实际连接的主服务。
+
 ### 诊断日志
 
 Python 工作进程共用主机数据目录下的 `logs/`，按日期轮转并脱敏。启动失败可在初始化窗口重试。
