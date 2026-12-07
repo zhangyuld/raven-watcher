@@ -2,7 +2,7 @@ import { request } from '@/http/request'
 import { streamEvents } from '@/http/sse'
 import { browserStreamMode, expireBrowserSession, webClient } from '@/api/desktop/browser'
 import { pollRun } from './polling'
-import type { Conversation, MessagePage, ModelSelection, Run, RunEvent, SubmittedTurn } from '@/types/chat'
+import type { Conversation, MessagePage, ModelInputRequest, ModelSelection, Run, RunEvent, SubmittedTurn } from '@/types/chat'
 import type { MessageCapability, RegenerateMessageInput } from '@/types/chat'
 
 /** Identify the pending call and the user's explicit decision. */
@@ -14,6 +14,13 @@ export function decideRunTool({ runId, executionId, action }: DecideRunToolParam
 
 /** Replace a stopped turn after server validation; retry reuses the original user text. */
 export function regenerateMessage({ conversationId, messageId, mode, text = '', capabilityReferences }: RegenerateMessageInput): Promise<SubmittedTurn> { return request(`/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/regenerate?include_messages=true`, { method: 'POST', body: { mode, text, capability_references: capabilityReferences } }) }
+
+/** The reply to inspect and the lifetime of its detail panel. */
+interface GetModelInputsParams { messageId: string; signal: AbortSignal }
+/** Load the textual inputs of one reply in the order they were sent. */
+export function getModelInputs({ messageId, signal }: GetModelInputsParams): Promise<ModelInputRequest[]> {
+  return request(`/messages/${encodeURIComponent(messageId)}/model-inputs`, { signal })
+}
 
 /** List conversations by last activity. */
 export function listConversations(): Promise<Conversation[]> { return request('/conversations') }

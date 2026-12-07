@@ -55,7 +55,22 @@ export interface MessageTokenUsage {
   partial?: boolean
 }
 /** A persisted message, with reasoning kept separate from the answer. */
-export interface Message { action_pending?: boolean; turn_user_id?: string; attachments?: ChatAttachment[]; attachment_ids?: string[]; extraction_available?: boolean; assistant_name?: string; persona_id?: string; created_at?: string; sent_at?: string; started_at?: string; finished_at?: string; duration_ms?: number | null; token_usage?: MessageTokenUsage | null; action_error?: string; web_sources?: WebSource[]; id: string; role: 'user' | 'assistant' | 'event'; discussion_id?: string; reply_to_id?: string; event_kind?: string; model_name?: string; connection_name?: string; content: string; reasoning: string; status: RunStatus; error: string; activities: MessageActivity[]; citations?: KnowledgeCitation[]; capability_references?: MessageCapability[] }
+/** One ordered input, with binary media represented by text placeholders. */
+export interface ModelInputEntry { role: string; content: string }
+/** One invocation within an assistant reply. */
+export interface ModelInputRequest { model: string; stage: 'intent' | 'reply' | 'tool' | 'image'; entries: ModelInputEntry[]; context?: ConversationContextUsage | null }
+/** History actually selected for the initial request, using a conservative byte estimate. */
+export interface ConversationContextUsage {
+  summary_through_message_id: string | null
+  retained_message_ids: string[]
+  recalled_message_ids: string[]
+  summary_estimated_tokens: number
+  recent_estimated_tokens: number
+  recall_estimated_tokens: number
+  history_budget: number
+  estimate_method: 'utf8_bytes'
+}
+export interface Message { action_pending?: boolean; turn_user_id?: string; attachments?: ChatAttachment[]; attachment_ids?: string[]; extraction_available?: boolean; assistant_name?: string; persona_id?: string; created_at?: string; sent_at?: string; started_at?: string; finished_at?: string; duration_ms?: number | null; token_usage?: MessageTokenUsage | null; model_request_count?: number; action_error?: string; web_sources?: WebSource[]; id: string; role: 'user' | 'assistant' | 'event'; discussion_id?: string; reply_to_id?: string; event_kind?: string; model_name?: string; connection_name?: string; content: string; reasoning: string; status: RunStatus; error: string; activities: MessageActivity[]; citations?: KnowledgeCitation[]; capability_references?: MessageCapability[] }
 /** Search/tool progress or recoverable failure belonging to one assistant bubble. */
 export interface MessageActivity { text: string; level: 'info' | 'error'; created_at: string; artifacts?: ToolArtifact[]; reasoning_offset?: number; execution_id?: string; execution_stage?: 'started' | 'completed' | 'failed'; tool_confirmation?: ToolConfirmation; workspace_approval?: WorkspaceApproval; command_approval?: CommandApproval; command_detail?: CommandDetail; capability_notice?: 'workspace_command_blocked' }
 /** Sanitized Markdown preview and the exact source text of each fenced/indented code block. */
@@ -79,7 +94,7 @@ export interface Run { discussion?: boolean; id: string; message_id: string; sta
 /** Authoritative JSON output snapshot; unchanged heartbeats carry no message payload. */
 export interface RunPollPage { cursor: number; changed: boolean; terminal: boolean; run: Run; messages: Message[] }
 /** Normalized backend stream event. */
-export interface RunEvent { messages?: Message[]; type: 'snapshot' | 'speaker' | 'member_event' | 'reply_done' | 'text' | 'reset' | 'reasoning' | 'tool' | 'done' | 'error' | 'citations' | 'sources'; item?: Message; message_id?: string; discussion?: boolean; text?: string; level?: 'info' | 'error'; created_at?: string; status?: RunStatus; message?: string; items?: KnowledgeCitation[]; sources?: WebSource[]; artifacts?: ToolArtifact[]; started_at?: string; finished_at?: string; duration_ms?: number | null; token_usage?: MessageTokenUsage; reasoning_offset?: number; execution_id?: string; execution_stage?: 'started' | 'completed' | 'failed'; tool_confirmation?: ToolConfirmation; workspace_approval?: WorkspaceApproval; command_approval?: CommandApproval; command_detail?: CommandDetail; capability_notice?: 'workspace_command_blocked' }
+export interface RunEvent { messages?: Message[]; type: 'snapshot' | 'speaker' | 'member_event' | 'reply_done' | 'text' | 'reset' | 'reasoning' | 'tool' | 'done' | 'error' | 'citations' | 'sources'; item?: Message; message_id?: string; discussion?: boolean; text?: string; level?: 'info' | 'error'; created_at?: string; status?: RunStatus; message?: string; items?: KnowledgeCitation[]; sources?: WebSource[]; artifacts?: ToolArtifact[]; started_at?: string; finished_at?: string; duration_ms?: number | null; token_usage?: MessageTokenUsage; model_request_count?: number; reasoning_offset?: number; execution_id?: string; execution_stage?: 'started' | 'completed' | 'failed'; tool_confirmation?: ToolConfirmation; workspace_approval?: WorkspaceApproval; command_approval?: CommandApproval; command_detail?: CommandDetail; capability_notice?: 'workspace_command_blocked' }
 /** Chat state retained while navigating between pages. */
 export interface ChatState { submitting: boolean; recoveryNotice: string; conversations: Conversation[]; messages: Message[]; activeId: string; pendingConversationId: string; switching: boolean; run: Run | null; busy: boolean; loading: boolean; error: string; selection: ModelSelection; personaId: string; personaIds: string[]; selectionSaving: boolean; nextCursor: string | null; hasMore: boolean; olderLoading: boolean; olderError: string; historyRevision: number }
 

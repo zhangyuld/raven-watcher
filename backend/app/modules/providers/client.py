@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import httpx
 from app.contracts import Connection
 from app.modules.providers.images import GeneratedImage, native_images
+from app.modules.providers.request_input import RequestStage
 from app.modules.providers.usage import observe_request, request_stream_usage
 from app.contracts import ModelGroup, ModelItem
 from app.modules.providers.responses import NATIVE_TOOLS, ResponsesHTTPError, probe_responses, remember_verification, response_events, response_input, stream_responses
@@ -42,6 +43,8 @@ class Provider:
         self.configuration = connection.configuration()
         self.native_search_requested = False
         self.native_search_attempted = False
+        self.request_stage: RequestStage = "reply"
+        self.capture_input: Callable[[dict, RequestStage], None] | None = None
 
     def client(self) -> httpx.AsyncClient:
         """Create a client with explicit timeouts and no implicit environment proxy."""
@@ -78,6 +81,8 @@ class Provider:
         if self.configuration.mode != "responses":
             raise ValueError("原生生图需要使用 Responses 模式")
         async with self.client() as client:
+            if self.capture_input:
+                self.capture_input({"model": self.connection.model, "input": prompt}, "image")
             return await native_images(client, self.connection.model, prompt, provider_error)
 
     async def models(self) -> list[ModelGroup]:
@@ -108,11 +113,15 @@ class Provider:
         """Retry without optional usage reporting only when the initial HTTP request is rejected."""
         if request_stream_usage.get() and self._stream_usage_supported:
             options = {**payload, 'stream_options': {'include_usage': True}}
+            if self.capture_input:
+                self.capture_input(options, self.request_stage)
             async with client.stream('POST', 'chat/completions', json=options) as response:
                 if response.status_code not in (400, 422):
                     yield response
                     return
             self._stream_usage_supported = False
+        if self.capture_input:
+            self.capture_input(payload, self.request_stage)
         async with client.stream('POST', 'chat/completions', json=payload) as response:
             yield response
 
@@ -137,6 +146,8 @@ class Provider:
             with observe_request({"model": self.connection.model, "messages": messages, "tools": declared}) as observe:
                 async with self.client() as client:
                     try:
+                        if self.capture_input:
+                            self.capture_input(payload, self.request_stage)
                         async for event in stream_responses(client, payload, self.response_rounds, provider_error, self.hosted_result):
                             observe(event)
                             yield event

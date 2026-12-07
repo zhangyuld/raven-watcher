@@ -8,6 +8,8 @@ import MessageReferences from './MessageReferences.vue'
 import MessageExtractions from './MessageExtractions.vue'
 import MessageArtifacts from './MessageArtifacts.vue'
 import MessageTokenUsage from './MessageTokenUsage.vue'
+import MessageModelInputs from './MessageModelInputs.vue'
+import { remoteDesktop, webClient } from '@/api/desktop/browser'
 import ChatAttachmentStrip from './ChatAttachmentStrip.vue'
 import { projectReferences } from '@/views/chat/utils/references'
 import { computed, ref } from 'vue'
@@ -58,6 +60,8 @@ const { timestamp, elapsed, refresh } = useMessageTiming(() => props.message)
           <MessageReferences v-if="message.role === 'assistant'" :sources="sources" :citations="message.citations ?? []" @visible="referencesOpen = $event" />
           <time v-if="timestamp" :datetime="message.sent_at || message.created_at">{{ timestamp }}</time>
           <MessageTokenUsage v-if="message.role === 'assistant' && !['pending', 'running'].includes(message.status)" :usage="message.token_usage" />
+          <MessageModelInputs v-if="(!webClient || remoteDesktop) && message.role === 'assistant' && !['pending', 'running'].includes(message.status)"
+            :message-id="message.id" :count="message.model_request_count" />
           <el-button v-if="message.role === 'user'" class="edit-message" text circle aria-label="编辑消息" title="编辑消息" :disabled="actionDisabled" @click="emit('edit', message)"><el-icon><EditPen /></el-icon></el-button>
           <el-button v-if="message.turn_user_id || message.role === 'user'" class="delete-message" text circle aria-label="删除消息组" title="选择该轮输入和全部回复" :disabled="actionDisabled" @click="emit('select', message)"><el-icon><Delete /></el-icon></el-button>
         </div>

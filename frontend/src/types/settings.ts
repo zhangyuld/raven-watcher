@@ -3,7 +3,7 @@ export type ModelMode = 'responses' | 'chat_completions'
 /** Capabilities checked independently of the basic Responses connection. */
 export type NativeCapability = 'image_input' | 'image_generation' | 'web_search'
 /** Saved mode and capabilities for a model on its connection. */
-export interface ModelConfiguration { mode: ModelMode; capabilities: NativeCapability[]; image_verified?: boolean }
+export interface ModelConfiguration { mode: ModelMode; capabilities: NativeCapability[]; image_verified?: boolean; context_window_tokens?: number | null }
 /** Connection test result for the selected mode. */
 export interface ModelVerification { message: string; capabilities: NativeCapability[]; image_verified?: boolean }
 /** Model endpoint settings; the API key is stored by the desktop process. */

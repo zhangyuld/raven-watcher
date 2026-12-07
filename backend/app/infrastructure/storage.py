@@ -37,6 +37,26 @@ class Storage:
                 message_id TEXT NOT NULL REFERENCES messages(id), status TEXT NOT NULL, snapshot TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id);
+            CREATE TABLE IF NOT EXISTS model_input_requests (
+                id INTEGER PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                input TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_model_input_message ON model_input_requests(message_id);
+            CREATE TABLE IF NOT EXISTS conversation_context_checkpoints (
+                conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+                source_ids TEXT NOT NULL, fingerprint TEXT NOT NULL, summary TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS context_source_deleted AFTER DELETE ON messages
+            BEGIN
+                DELETE FROM conversation_context_checkpoints WHERE conversation_id=OLD.conversation_id
+                    AND EXISTS(SELECT 1 FROM json_each(source_ids) WHERE value=OLD.id);
+            END;
+            CREATE TRIGGER IF NOT EXISTS context_source_edited AFTER UPDATE OF content ON messages
+                WHEN OLD.content<>NEW.content
+            BEGIN
+                DELETE FROM conversation_context_checkpoints WHERE conversation_id=OLD.conversation_id
+                    AND EXISTS(SELECT 1 FROM json_each(source_ids) WHERE value=OLD.id);
+            END;
             CREATE TABLE IF NOT EXISTS chat_submission_receipts (
                 -- Track one mobile submission without saving another copy of its text.
                 request_id TEXT PRIMARY KEY, digest TEXT NOT NULL, conversation_id TEXT NOT NULL DEFAULT '',
@@ -263,6 +283,8 @@ class Storage:
         usage = value.pop('token_usage', None)
         if usage:
             value['token_usage'] = json.loads(usage)
+        if value["role"] == "assistant":
+            value["model_request_count"] = self.model_input_count(value["id"])
         if value.get('role') == 'assistant' and spark_boundary_enabled(value.get('model_name', '')):
             value['content'] = clean_spark_content(value['content'])
         anchor = self.db.execute("SELECT id FROM messages WHERE conversation_id=? AND role='user' AND rowid<=(SELECT rowid FROM messages WHERE id=?) ORDER BY rowid DESC LIMIT 1", (value['conversation_id'], value['id'])).fetchone()
@@ -313,6 +335,22 @@ class Storage:
         """Clear unread indicators, including reminders beyond the visible page."""
         with self.db:
             self.db.execute("UPDATE task_notifications SET is_read=1 WHERE is_read=0")
+
+    def add_model_input(self, message_id: str, request: str) -> None:
+        """Save one invocation alongside the assistant reply that owns it."""
+        with self.db:
+            self.db.execute("""INSERT INTO model_input_requests(message_id,input)
+                SELECT id,? FROM messages WHERE id=? AND role='assistant'""", (request, message_id))
+
+    def model_input_count(self, message_id: str) -> int:
+        """Read the number of captured calls without reading prompt text."""
+        return self.db.execute("SELECT count(*) FROM model_input_requests WHERE message_id=?", (message_id,)).fetchone()[0]
+
+    def model_inputs(self, message_id: str) -> list[dict]:
+        """Read one reply's saved model inputs in dispatch order."""
+        return [json.loads(row[0]) for row in self.db.execute(
+            "SELECT input FROM model_input_requests WHERE message_id=? ORDER BY id", (message_id,)
+        )]
 
     def messages_page(self, conversation_id: str, limit: int = 10, before: str | None = None) -> dict:
         """Read recent or older messages by stable row order without offset pagination."""

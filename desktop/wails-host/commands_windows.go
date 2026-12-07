@@ -5,10 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	goruntime "runtime"
 	"strings"
@@ -238,9 +238,27 @@ func (host *Host) OpenDataFolder() error {
 			return err
 		}
 	}
-	explorer := filepath.Join(os.Getenv("SystemRoot"), "explorer.exe")
-	cmd := command(host.ctx, explorer, directory)
-	return cmd.Run()
+	info, err := os.Stat(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("数据目录不存在")
+	}
+	if err != nil {
+		return fmt.Errorf("无法访问数据目录：%w", err)
+	}
+	if !info.IsDir() {
+		return errors.New("数据路径不是目录")
+	}
+	path, err := windows.UTF16PtrFromString(directory)
+	if err != nil {
+		return fmt.Errorf("数据目录路径无效：%w", err)
+	}
+	if current, _, err := host.authorizedRuntime(); err != nil || current.token != session.token {
+		return errors.New("账户已切换，请重新打开数据目录")
+	}
+	if err := windows.ShellExecute(0, nil, path, nil, nil, windows.SW_SHOWNORMAL); err != nil {
+		return fmt.Errorf("Windows 无法打开数据目录：%w", err)
+	}
+	return nil
 }
 
 // AccountList returns public account metadata only to the owner.

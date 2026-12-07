@@ -24,7 +24,7 @@ var remoteCognitionRoutes = map[string]*regexp.Regexp{
 }
 
 var remoteDesktopRoutes = map[string]*regexp.Regexp{
-	http.MethodGet:    regexp.MustCompile(`^/(cognition/recall-scopes|knowledge/(folders|embedding|libraries/` + remoteID + `/(documents|jobs)|documents/` + remoteID + `/preview))$`),
+	http.MethodGet:    regexp.MustCompile(`^/(messages/` + remoteID + `/model-inputs|cognition/recall-scopes|knowledge/(folders|embedding|libraries/` + remoteID + `/(documents|jobs)|documents/` + remoteID + `/preview))$`),
 	http.MethodPost:   regexp.MustCompile(`^/(retrieval/test|cognition/recall-scopes/(preview|confirm)|knowledge/(folders/scan|rebuild-all(/cancel)?|embedding/test|libraries(/` + remoteID + `/documents)?|documents/` + remoteID + `/(update|rebuild)|jobs/` + remoteID + `/(cancel|retry)))$`),
 	http.MethodPut:    regexp.MustCompile(`^/(cognition/recall-scopes|retrieval/knowledge/item-mark|knowledge/(folders|embedding|libraries/` + remoteID + `))$`),
 	http.MethodDelete: regexp.MustCompile(`^/knowledge/(libraries|documents|jobs)/` + remoteID + `$`),

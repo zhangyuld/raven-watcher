@@ -20,7 +20,8 @@ MAX_ARCHIVE = 256 * 1024 * 1024
 MODULES = {
     'settings': ((), ('settings', 'credentials', 'credential_backups', 'xiling_persona_v1'), ()),
     'chat': (('conversations', 'messages', 'runs', 'discussion_groups', 'chat_submission_receipts',
-              'knowledge_citations', 'cognition_citations', 'task_notifications', 'chat_attachments', 'chat_drafts'), (), ('attachments',)),
+              'knowledge_citations', 'cognition_citations', 'task_notifications', 'chat_attachments', 'chat_drafts',
+              'model_input_requests', 'conversation_context_checkpoints'), (), ('attachments',)),
     'knowledge': (('knowledge_libraries', 'knowledge_documents', 'knowledge_versions', 'knowledge_chunks',
                    'knowledge_fts', 'knowledge_jobs', 'knowledge_files'),
                   ('knowledge_embedding', 'knowledge_folders', 'knowledge_builtin_manifest', 'knowledge_development_user_manifest',

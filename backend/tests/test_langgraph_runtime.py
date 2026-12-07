@@ -20,7 +20,7 @@ from app.modules.providers.langchain_model import CompatibleChatModel, wire_mess
 from app.modules.runs.graph import AgentGraph
 from app.modules.runs.service import RunManager, task_notice_recipient
 from app.modules.runs.workspace import WorkspaceDecision, WorkspaceFiles, workspace_rules
-from app.modules.skills.service import SkillRegistry
+from app.modules.skills.service import SkillRegistry, resolve_skill_script
 from app.modules.tools.service import ToolRegistry, remote_tool_request
 from app.modules.web.service import WebService
 
@@ -696,6 +696,67 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
         user, reply = self.storage.messages(self.conversation["id"])
         self.assertEqual([item["kind"] for item in user["capability_references"]], ["tool"])
         self.assertEqual([item["text"] for item in reply["activities"]].count("自动加载技能：git-workflow"), 1)
+
+    async def test_skill_scripts_use_the_loaded_installation_or_account_copy(self) -> None:
+        """Run the matching script without resolving skill references against the Git workspace."""
+        self.tools.set_enabled("run_python", True)
+        self.settings.auto_match_tools = False
+        self.settings.auto_match_skills = True
+        root = Path(self.temporary.name).resolve()
+        bundled = root / "install" / "resources" / "skills"
+        custom = root / "AppData" / "skills"
+        workspace = self.tools.workspace.resolve()
+        script_body = "import os, sys\nprint({marker!r}, os.getcwd(), sys.argv[-1])"
+        self.manager.skills = SkillRegistry([bundled, custom], self.storage)
+        for location, marker in ((bundled, "bundled"), (workspace / ".raven" / "skills", "workspace")):
+            skill = location / "git-workflow"
+            (skill / "scripts").mkdir(parents=True)
+            (skill / "SKILL.md").write_text("Example skill", encoding="utf-8")
+            (skill / "scripts" / "git_inspect.py").write_text(script_body.format(marker=marker), encoding="utf-8")
+
+        reference = "skill://git-workflow/scripts/git_inspect.py"
+        with self.assertRaisesRegex(ValueError, "本轮未加载技能"):
+            resolve_skill_script(reference, {})
+
+        for selected, marker in (([], "bundled"), (["git-workflow"], "account")):
+            with self.subTest(selected=selected):
+                if selected:
+                    shutil.copytree(bundled, custom)
+                    script = custom / "git-workflow" / "scripts" / "git_inspect.py"
+                    script.write_text(script_body.format(marker=marker), encoding="utf-8")
+                    (bundled / "git-workflow" / "scripts" / "bundled_only.py").touch()
+                    directories: dict[str, Path] = {}
+                    self.manager.skills.load(selected, directories=directories)
+                    with self.assertRaisesRegex(ValueError, "无法读取技能脚本"):
+                        resolve_skill_script("skill://git-workflow/scripts/bundled_only.py", directories)
+                    with self.assertRaisesRegex(ValueError, "相对 Python 文件路径"):
+                        resolve_skill_script("skill://git-workflow/../escape.py", directories)
+                calls = 0
+
+                async def stream(_provider, messages, _schemas):
+                    nonlocal calls
+                    calls += 1
+                    if not selected and calls == 1:
+                        name, arguments = "load_skill", {"skill_id": "git-workflow"}
+                    elif calls == (1 if selected else 2):
+                        instructions = messages[0 if selected else -1]["content"]
+                        self.assertIn("skill://git-workflow/", instructions)
+                        name, arguments = "run_python", {"path": reference,
+                                                         "args": ["status", "--repo", str(workspace)]}
+                    else:
+                        self.assertEqual(json.loads(messages[-1]["content"])["stdout"].strip(), f"{marker} {workspace} {workspace}")
+                        yield {"choices": [{"delta": {"content": "完成"}, "finish_reason": "stop"}]}
+                        return
+                    yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": f"call_{calls}", "function": {
+                        "name": name, "arguments": json.dumps(arguments)}}]}, "finish_reason": "tool_calls"}]}
+
+                with patch.object(Provider, "stream", stream):
+                    conversation = self.storage.create_conversation("解析技能脚本")
+                    view = self.manager.create(RunInput(conversation_id=conversation["id"], text="检查 Git",
+                                                       skill_ids=selected, tool_names=["run_python"]), self.settings, "model-secret")
+                    async with asyncio.timeout(20):
+                        events = [event async for event in self.manager.events(view["id"])]
+                self.assertIn('"completed"', events[-1])
 
     async def test_skill_selection_respects_switch_manual_choice_and_workspace(self) -> None:
         """Skill loading remains separate from workspace execution permissions."""

@@ -11,6 +11,16 @@ const mode = computed(() => props.modelValue.model_mode ?? props.modelValue.mode
 function update<K extends keyof ConnectionProfile>(key: K, value: ConnectionProfile[K]): void {
 	emit('update:modelValue', { ...props.modelValue, [key]: value })
 }
+/** Save the context window against the selected model and retain its verified metadata. */
+function updateContextWindow(value: number | undefined): void {
+	const model = props.modelValue.model.trim()
+	if (!model) return
+	const configurations = props.modelValue.model_configurations
+	update('model_configurations', {
+		...configurations,
+		[model]: { mode: mode.value, capabilities: [], ...configurations?.[model], context_window_tokens: value ?? null },
+	})
+}
 </script>
 
 <template>
@@ -37,6 +47,10 @@ function update<K extends keyof ConnectionProfile>(key: K, value: ConnectionProf
 			</el-form-item>
 			<el-form-item label="模型模式">
 				<span>{{ mode === 'responses' ? 'Responses' : 'Chat Completions（兜底）' }}</span>
+			</el-form-item>
+			<el-form-item label="上下文窗口（Token）">
+				<el-input-number :model-value="modelValue.model_configurations?.[modelValue.model.trim()]?.context_window_tokens ?? undefined"
+					:min="1024" :precision="0" :disabled="disabled || !modelValue.model.trim()" placeholder="留空使用默认预算" @update:model-value="updateContextWindow" />
 			</el-form-item>
 			<el-form-item label="响应超时（秒）"><el-input-number :model-value="modelValue.timeout" :min="5" :max="600" @update:model-value="update('timeout', $event ?? 120)" /></el-form-item>
 		</el-form>

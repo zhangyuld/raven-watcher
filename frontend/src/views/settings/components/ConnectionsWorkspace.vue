@@ -146,7 +146,8 @@ async function save(): Promise<void> {
 		const configurations = state.apiKey || draft.base_url !== saved.value?.base_url ? {} : draft.model_configurations
 		await preferences.saveProfile({ ...draft, model: makeDefault.value ? model : saved.value?.model || model, model_mode: null,
 			model_configurations: !draft.image_only && state.verification ? { ...configurations, [model]: {
-				mode, capabilities: state.verification.capabilities
+				mode, capabilities: state.verification.capabilities,
+				context_window_tokens: draft.model_configurations?.[model]?.context_window_tokens ?? null,
 			} } : {} }, state.apiKey || undefined)
 		state.draft = { ...profiles.value.find((profile) => profile.id === state.selectedId)! }
 		state.apiKey = ''

@@ -107,6 +107,9 @@ func TestRemoteRoutePermissions(t *testing.T) {
 		desktop, admin, allow bool
 	}{
 		{"GET", "/conversations/archived", false, false, true},
+		{"GET", "/messages/reply/model-inputs", true, false, true},
+		{"GET", "/messages/reply/model-inputs", false, false, false},
+		{"POST", "/messages/reply/model-inputs", true, true, false},
 		{"GET", "/knowledge/libraries/user/documents", false, true, false},
 		{"GET", "/knowledge/libraries/user/documents", true, false, true},
 		{"GET", "/cognition/graph", false, false, true},

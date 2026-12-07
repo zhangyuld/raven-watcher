@@ -16,6 +16,7 @@ class ModelConfiguration(BaseModel):
     mode: ModelMode = "chat_completions"
     capabilities: list[NativeCapability] = Field(default_factory=list)
     image_verified: bool = False
+    context_window_tokens: int | None = Field(default=None, ge=1024)
 
 
 class Connection(BaseModel):
@@ -32,7 +33,7 @@ class Connection(BaseModel):
         saved = self.model_configurations.get(self.model, ModelConfiguration())
         if self.model_mode is None or self.model_mode == saved.mode:
             return saved
-        return ModelConfiguration(mode=self.model_mode)
+        return ModelConfiguration(mode=self.model_mode, context_window_tokens=saved.context_window_tokens)
 
     @field_validator("base_url")
     @classmethod
@@ -368,6 +369,40 @@ class MessageTokenUsage(TypedDict, total=False):
     partial: bool
 
 
+class ModelInputEntry(BaseModel):
+    """One displayable entry in the provider's ordered input."""
+
+    role: str
+    content: str
+
+
+class ConversationContextUsage(BaseModel):
+    """Explain which saved history contributed to the initial request."""
+
+    summary_through_message_id: str | None = None
+    retained_message_ids: list[str] = Field(default_factory=list)
+    recalled_message_ids: list[str] = Field(default_factory=list)
+    summary_estimated_tokens: int = 0
+    recent_estimated_tokens: int = 0
+    recall_estimated_tokens: int = 0
+    history_budget: int = 0
+    estimate_method: Literal["utf8_bytes"] = "utf8_bytes"
+
+    @property
+    def has_history_note(self) -> bool:
+        """Identify the added context block when only original turns are needed."""
+        return bool(self.summary_estimated_tokens or self.recall_estimated_tokens)
+
+
+class ModelInputRequest(BaseModel):
+    """A saved model invocation with text and attachment placeholders."""
+
+    stage: Literal["intent", "reply", "tool", "image"]
+    model: str
+    entries: list[ModelInputEntry]
+    context: ConversationContextUsage | None = None
+
+
 class MessageRecord(BaseModel):
     """Persisted message returned by the conversation history API."""
 
@@ -398,6 +433,7 @@ class MessageRecord(BaseModel):
     finished_at: str = ""
     duration_ms: int | None = None
     token_usage: MessageTokenUsage | None = None
+    model_request_count: int = 0
     created_at: str
 
 

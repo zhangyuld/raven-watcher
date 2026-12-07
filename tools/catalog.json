@@ -628,7 +628,7 @@
           },
           "path": {
             "type": "string",
-            "description": "要运行的脚本路径，例如 脚本/处理.py；相对路径基于当前账户工作目录，也支持绝对路径或 ~ 开头（任意扩展名均可）",
+            "description": "本轮已加载技能的配套脚本使用 skill://技能ID/脚本相对路径，例如 skill://git-workflow/scripts/git_inspect.py。其他脚本支持工作目录相对路径、绝对路径或 ~ 开头的路径。",
             "maxLength": 4000
           },
           "args": {

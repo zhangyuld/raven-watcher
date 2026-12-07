@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Literal
-from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request
+from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -33,7 +33,7 @@ from app.modules.chat.moderation import ModerationUnavailable
 from app.modules.settings.service import SettingsService
 from app.contracts import WebSaveInput, WebTestInput
 from app.modules.web.service import WebService
-from app.contracts import ConversationArchiveInput, ConversationModelInput, ConversationTitleInput, ConversationPinInput, ModelGroup, MessagePage, NotificationPage
+from app.contracts import ConversationArchiveInput, ConversationModelInput, ConversationTitleInput, ConversationPinInput, ModelGroup, MessagePage, ModelInputRequest, NotificationPage
 from app.contracts import CommandApprovalDecision
 from app.contracts import ModelConfiguration
 from app.modules.knowledge.service import KnowledgeService
@@ -328,6 +328,7 @@ def create_app(directory: Path, token: str, resources: Path, tool_python: str, d
                 raise HTTPException(400, "请先验证当前模型和模式，再保存配置")
             value.connection.model_configurations[value.connection.model] = ModelConfiguration(
                 mode=value.connection.model_mode, capabilities=capabilities,
+                context_window_tokens=value.connection.configuration().context_window_tokens,
             )
             value.connection.model_mode = None
         try:
@@ -490,6 +491,15 @@ def create_app(directory: Path, token: str, resources: Path, tool_python: str, d
             return storage.messages_page(conversation_id, limit, before)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
+
+    @app.get("/messages/{message_id}/model-inputs", response_model=list[ModelInputRequest])
+    async def message_model_inputs(message_id: str, response: Response) -> list[dict]:
+        """Read captured inputs for a reply in the current account's own database."""
+        message = storage.db.execute("SELECT 1 FROM messages WHERE id=? AND role='assistant'", (message_id,)).fetchone()
+        if message is None:
+            raise HTTPException(404, "回复不存在")
+        response.headers["Cache-Control"] = "no-store"
+        return storage.model_inputs(message_id)
 
     @app.get("/chat-search")
     async def chat_search(conversation_id: str = Query(min_length=1, max_length=80),

@@ -13,12 +13,39 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import StateGraph, START, END
 from app.modules.providers.client import Provider
 from app.modules.providers.langchain_model import CompatibleChatModel, final_message
+from app.modules.prompts.context import byte_excerpt, text_cost
 from app.modules.runs.workspace import WORKSPACE_COMMAND_BLOCKED
 from app.modules.skills.service import LOAD_SKILL
 from app.modules.tools.service import ToolRegistry
 from app.modules.tools.langchain_tools import build_tools
 from app.modules.web.service import WebService
 from app.infrastructure.storage import now
+
+TOOL_HISTORY_TOKENS = 8_000
+
+
+def bounded_tool_history(messages: list[BaseMessage], budget: int) -> list[BaseMessage]:
+    """Trim oversized older results in the outgoing copy; keep current call/result pairs intact."""
+    latest_call = next((index for index in range(len(messages) - 1, -1, -1)
+                        if isinstance(messages[index], AIMessage) and (messages[index].tool_calls or messages[index].invalid_tool_calls)), -1)
+    tool_indexes = [index for index, message in enumerate(messages) if isinstance(message, ToolMessage) and isinstance(message.content, str)]
+    remaining = budget - sum(text_cost(messages[index].content) for index in tool_indexes if index > latest_call)
+    if sum(text_cost(messages[index].content) for index in tool_indexes if index < latest_call) <= remaining:
+        return messages
+    projected = list(messages)
+    for index in reversed(tool_indexes):
+        if index >= latest_call:
+            continue
+        message = messages[index]
+        cost = text_cost(message.content)
+        if cost <= remaining:
+            remaining -= cost
+            continue
+        excerpt = byte_excerpt(message.content, min(600, max(0, remaining - 60)))
+        content = "[较早工具结果已压缩]" + ("\n" + excerpt if excerpt else "")
+        projected[index] = message.model_copy(update={"content": content})
+        remaining -= text_cost(content)
+    return projected
 
 
 class AgentState(TypedDict):
@@ -129,7 +156,9 @@ class AgentGraph:
         provider = self.model.provider
         provider.hosted_result = hosted_result if self.allow_hosted and not self.read_only else None
         try:
-            async for chunk in model.astream(state["messages"], config=config):
+            window = provider.configuration.context_window_tokens
+            tool_budget = min(TOOL_HISTORY_TOKENS, window // 4) if window is not None else TOOL_HISTORY_TOKENS
+            async for chunk in model.astream(bounded_tool_history(state["messages"], tool_budget), config=config):
                 aggregate = chunk if aggregate is None else aggregate + chunk
                 if chunk.additional_kwargs.get('raw_content'):
                     self.emit({'type': 'raw_content', 'text': chunk.additional_kwargs['raw_content']})
