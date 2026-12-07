@@ -567,6 +567,8 @@ private fun ColumnScope.ConversationHistory(state: NativeChatState, model: Nativ
         if (state.historyRequest > 0) {
             taskAnchor = null
             taskReserve = 0
+            distanceTravelled = 0f
+            manualScroll = false
         }
         val anchor = state.historyAnchor
         follow = anchor == null && (state.historyRequest > 0 || position == null)
@@ -611,7 +613,8 @@ private fun ColumnScope.ConversationHistory(state: NativeChatState, model: Nativ
                 val end = layout.visibleItemsInfo.lastOrNull { item -> item.key == "bottom" || item.key == last?.id }
                 if (end != null) (end.offset + end.size + layout.afterContentPadding - taskReserve - layout.viewportEndOffset +
                     if (end.key == "bottom") 0f else endSpacing).coerceAtLeast(0f)
-                else if (distanceTravelled == 0f && position != null && !manualScroll) showAt + 1f
+                // A restored or rebuilt list can be away from the tail without any gesture distance.
+                else if (distanceTravelled == 0f && !manualScroll && layout.visibleItemsInfo.isNotEmpty()) showAt + 1f
                 else distanceTravelled
             }
         }.collect { distance ->
@@ -619,8 +622,8 @@ private fun ColumnScope.ConversationHistory(state: NativeChatState, model: Nativ
             showReturn = distance > showAt || (showReturn && distance > hideAt)
         }
     }
-    LaunchedEffect(bottomIndex, last?.content?.length, last?.reasoning?.length, last?.activities?.size,
-        last?.files?.size, last?.status, follow, state.newer, viewportHeight) {
+    LaunchedEffect(state.historyRequest, bottomIndex, last?.id, last?.content?.length, last?.reasoning?.length,
+        last?.activities?.size, last?.files?.size, last?.status, follow, state.newer, viewportHeight) {
         if (messages.isNotEmpty() && follow && state.newer == null && viewportHeight > 0)
             list.scrollToItem(bottomIndex)
     }

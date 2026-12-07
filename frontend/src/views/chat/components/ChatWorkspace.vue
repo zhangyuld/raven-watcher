@@ -497,7 +497,7 @@ onBeforeUnmount(() => {
 			</el-drawer>
 		</div>
 		<el-dialog :model-value="!!messageEditor.target" title="编辑消息" width="min(660px, 90vw)" :show-close="!actionPending" :close-on-click-modal="!actionPending" :close-on-press-escape="!actionPending" @close="messageEditor.target = null" append-to-body>
-			<MessageEditor v-if="messageEditor.target" :text="messageEditor.text" :capabilities="messageEditor.capabilities" :choices="editChoices" :attachments="messageEditor.target.attachments" :busy="actionPending" :error="messageEditor.error" @change="updateEditDraft" @save="resubmit" @cancel="messageEditor.target = null" />
+			<MessageEditor v-if="messageEditor.target" :text="messageEditor.text" :capabilities="messageEditor.capabilities" :choices="editChoices" :attachments="messageEditor.target.attachments" :busy="actionPending" :error="messageEditor.error" :keyboard-submit="!webClient || remoteDesktop" @change="updateEditDraft" @save="resubmit" @cancel="messageEditor.target = null" />
 		</el-dialog>
 	</div>
 </template>

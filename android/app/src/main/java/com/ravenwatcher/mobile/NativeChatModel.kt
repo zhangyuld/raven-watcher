@@ -791,6 +791,7 @@ internal class NativeChatModel(app: Application) : AndroidViewModel(app) {
         refreshList()
     }
 
+    /** Apply the accepted replacement before observing the new reply. */
     fun editMessage(message: MobileMessage, text: String?) {
         val id = state.value.currentId
         if (state.value.submitting || id.isBlank() || state.value.activeRun != null) return
@@ -798,28 +799,38 @@ internal class NativeChatModel(app: Application) : AndroidViewModel(app) {
         val epoch = accountEpoch
         perform {
             try {
-                val result = it.regenerate(id, message.id, text)
+                val response = it.regenerate(id, message.id, text)
                 if (accountEpoch == epoch) {
-                    pages.remove(id)
-                    if (state.value.currentId == id) state.update { current -> current.copy(messages = emptyList(), before = null) }
-                    acceptResult(id, result)
+                    val result = response.copy(replaceUserId = response.replaceUserId ?: message.id.takeIf { text != null })
+                    if (state.value.currentId == id) {
+                        historySequence++
+                        olderJob?.cancel()
+                        newerJob?.cancel()
+                    } else if (result.replaceUserId != null) {
+                        scroll.remove(id)
+                    }
+                    acceptResult(id, result, regenerated = true)
                 }
             } finally { if (accountEpoch == epoch) state.update { current -> current.copy(submitting = false) } }
         }
     }
 
-    private fun acceptResult(previousId: String, result: MobileSubmission) {
+    private fun acceptResult(previousId: String, result: MobileSubmission, regenerated: Boolean = false) {
         val id = result.conversation.id
-        val cached = pages[id]
-        val page = MobilePage(merge(cached?.messages.orEmpty(), result.page.messages), cached?.before ?: result.page.before)
+        val cached = pages[id] ?: MobilePage(emptyList(), null)
+        val page = acceptedPage(cached, result)
         if (state.value.currentId == previousId) {
             observationJob?.cancel()
             generation++
             state.update {
-                val messages = merge(it.messages, result.page.messages)
+                val visible = if (it.newer != null && result.replaceUserId == null) page
+                    else acceptedPage(MobilePage(it.messages, it.before), result)
                 it.copy(currentId = id, currentArchived = result.conversation.archived, selection = result.conversation.selection,
-                    messages = if (it.newer != null) page.messages else messages,
-                    before = if (it.newer != null) page.before else it.before ?: result.page.before,
+                    messages = visible.messages, before = visible.before,
+                    loading = if (regenerated) false else it.loading,
+                    olderLoading = if (regenerated) false else it.olderLoading,
+                    newerLoading = if (regenerated) false else it.newerLoading,
+                    historyRequest = it.historyRequest + if (result.replaceUserId != null) 1 else 0,
                     newer = null, historyAnchor = null,
                     draft = drafts.getString(key(previousId), "").orEmpty().takeIf { _ -> previousId == id }.orEmpty(),
                     draftExtras = draftExtras(key(id)),
@@ -865,8 +876,13 @@ internal class NativeChatModel(app: Application) : AndroidViewModel(app) {
         api.updates(run.id).collect { update ->
             if (state.value.currentId != id || state.value.activeRun?.id != run.id) return@collect
             when (update) {
-                is MobileUpdate.Snapshot -> state.update { current -> current.copy(messages = merge(current.messages,
-                    if (current.newer == null) update.messages else update.messages.filter { incoming -> current.messages.any { it.id == incoming.id } })) }
+                is MobileUpdate.Snapshot -> state.update { current ->
+                    val visible = MobilePage(current.messages, current.before)
+                    val page = if (current.newer == null) mergeSnapshot(visible, update.messages)
+                        else visible.copy(messages = merge(current.messages,
+                            update.messages.filter { incoming -> current.messages.any { it.id == incoming.id } }))
+                    current.copy(messages = page.messages, before = page.before)
+                }
                 is MobileUpdate.Text -> state.update {
                     it.copy(messages = it.messages.map { message ->
                         if (message.id != update.messageId.ifBlank { run.messageId }) message
@@ -951,6 +967,24 @@ internal class NativeChatModel(app: Application) : AndroidViewModel(app) {
         val updated = latest.associateBy(MobileMessage::id)
         val known = old.mapTo(mutableSetOf(), MobileMessage::id)
         return old.map { updated[it.id] ?: it } + latest.filter { it.id !in known }
+    }
+
+    /** Keep the loaded prefix before the replaced turn and append the server's ordered result. */
+    private fun acceptedPage(current: MobilePage, result: MobileSubmission): MobilePage {
+        val replaced = result.replaceUserId
+            ?: return MobilePage(merge(current.messages, result.page.messages), current.before ?: result.page.before)
+        val cut = current.messages.indexOfFirst { it.id == replaced }
+        if (cut <= 0 || result.page.messages.firstOrNull()?.id != replaced) return result.page
+        return MobilePage(current.messages.take(cut) + result.page.messages, current.before)
+    }
+
+    /** Run snapshots can start earlier than the two messages returned at acceptance. */
+    private fun mergeSnapshot(current: MobilePage, latest: List<MobileMessage>): MobilePage {
+        val incomingIds = latest.mapTo(mutableSetOf(), MobileMessage::id)
+        val overlap = current.messages.indexOfFirst { it.id in incomingIds }
+        if (overlap < 0) return current.copy(messages = merge(current.messages, latest))
+        val messages = current.messages.take(overlap) + latest
+        return MobilePage(messages, current.before?.let { messages.first().id })
     }
 
     private fun rememberPage() {

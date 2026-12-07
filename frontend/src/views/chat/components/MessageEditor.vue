@@ -7,8 +7,8 @@ import InlineCapabilityInput from './InlineCapabilityInput.vue'
 import { useCapabilityMentions } from '@/hooks/chat/useCapabilityMentions'
 import { messageCapabilities, rebaseCapabilityPositions } from '../utils/capabilityPositions'
 import type { CapabilityReference, ChatAttachment, MessageCapability } from '@/types/chat'
-/** Typed draft stays in the workspace so failed submissions retain the user's edit. */
-const props = defineProps<{ text: string; busy: boolean; error: string; attachments?: ChatAttachment[]; capabilities: MessageCapability[]; choices: CapabilityReference[] }>()
+/** The workspace keeps the draft on failure and enables keyboard submission in desktop clients. */
+const props = defineProps<{ text: string; busy: boolean; error: string; attachments?: ChatAttachment[]; capabilities: MessageCapability[]; choices: CapabilityReference[]; keyboardSubmit: boolean }>()
 /** Saving is explicit; cancelling an edit does not resume an already stopped request. */
 const emit = defineEmits<{ change: [text: string, capabilities: MessageCapability[]]; save: []; cancel: [] }>()
 const draft = ref<{ text: string; references: CapabilityReference[] }>({
@@ -29,6 +29,7 @@ const text = computed({
   set: value => updateDraft(value, rebaseCapabilityPositions(draft.value.text, value, draft.value.references)),
 })
 const references = computed({ get: () => draft.value.references, set: items => updateDraft(draft.value.text, items) })
+const canSubmit = computed(() => !props.busy && Boolean(text.value.trim() || props.attachments?.length))
 const { mention, inspect, select, add, remove } = useCapabilityMentions(text, () => input.value, references)
 /** Browse options at the last position in the edit box. */
 function togglePicker(): void {
@@ -58,9 +59,21 @@ async function closePicker(restoreFocus = false): Promise<void> {
     if (position != null) input.value?.setSelectionRange(position)
   }
 }
-/** Let keyboard selection take priority over inserting a newline. */
+/** Use the same submission rules for the button and the shortcut. */
+function submit(): void {
+  if (canSubmit.value) emit('save')
+}
+/** Keep candidate navigation and plain Enter available in the editor. */
 function handleKey(event: KeyboardEvent): void {
-  if (!event.isComposing && (mention.open || browsing.value) && picker.value?.handleKey(event)) event.preventDefault()
+  if (event.isComposing) return
+  if ((mention.open || browsing.value) && picker.value?.handleKey(event)) {
+    event.preventDefault()
+    return
+  }
+  if (props.keyboardSubmit && event.key === 'Enter' && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+    event.preventDefault()
+    if (!event.repeat) submit()
+  }
 }
 </script>
 <template>
@@ -75,7 +88,7 @@ function handleKey(event: KeyboardEvent): void {
       <el-button v-if="choices.length" text circle :icon="Plus" :disabled="busy" aria-label="在光标处添加工具或技能" @click="togglePicker" />
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <div class="editor-actions"><el-button :disabled="busy" @click="emit('cancel')">取消</el-button><el-button type="primary" :loading="busy" :disabled="!text.trim() && !attachments?.length" @click="emit('save')">重新发送</el-button></div>
+    <div class="editor-actions"><el-button :disabled="busy" @click="emit('cancel')">取消</el-button><el-button type="primary" :loading="busy" :disabled="!canSubmit" :aria-keyshortcuts="keyboardSubmit ? 'Control+Enter' : undefined" @click="submit">重新发送</el-button></div>
   </div>
 </template>
 <style scoped lang="scss">

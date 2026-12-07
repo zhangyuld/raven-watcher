@@ -84,7 +84,13 @@ internal data class MobilePage(val messages: List<MobileMessage>, val before: St
 internal data class MobileRun(val id: String, val messageId: String, val status: String) {
     val active get() = status == "pending" || status == "running"
 }
-internal data class MobileSubmission(val conversation: MobileConversation, val page: MobilePage, val run: MobileRun)
+internal data class MobileSubmission(
+    val conversation: MobileConversation,
+    val page: MobilePage,
+    val run: MobileRun,
+    /** User message kept in place when the server replaces the rest of its turn. */
+    val replaceUserId: String?,
+)
 
 internal sealed interface MobileUpdate {
     data class Snapshot(val messages: List<MobileMessage>) : MobileUpdate
@@ -546,7 +552,8 @@ internal class NativeGateway(connection: MobileConnection) {
         value.optString("newer_cursor").takeIf { !value.isNull("newer_cursor") && it.isNotBlank() })
 
     private fun submission(value: JSONObject) = MobileSubmission(conversation(value.getJSONObject("conversation")),
-        page(value.getJSONObject("messages")), run(value.getJSONObject("run")))
+        page(value.getJSONObject("messages")), run(value.getJSONObject("run")),
+        value.optionalText("replace_user_id").takeIf(String::isNotBlank))
 }
 
 /** Android's JSONObject renders explicit null as text unless checked first. */
