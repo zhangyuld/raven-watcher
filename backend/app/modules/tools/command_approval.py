@@ -1,6 +1,7 @@
 """One-use approval requests from a single managed Python tool process."""
 
 import asyncio
+import ast
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from functools import partial
@@ -23,6 +24,55 @@ class CommandRequest(BaseModel):
     arguments: list[str] = Field(max_length=256)
     cwd: str = Field(min_length=1, max_length=4000)
     standard_environment: bool = False
+
+
+def command_display(command: CommandRequest, purpose: str) -> dict:
+    """Remove recognizable credential arguments before publishing command metadata."""
+    secret_option = re.compile(r"(?i)^--?(?:password|passwd|token|access-token|api[-_]?key|client[-_]?secret|authorization|proxy-authorization)$")
+    secret_assignment = re.compile(r"(?i)(\b[\w-]*(?:token|password|passwd|api[-_]?key|secret)[\w-]*\s*[=:]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s;,]+)")
+    auth_header = re.compile(r"(?i)(\b(?:proxy-)?authorization\s*:\s*)(?:bearer\s+|basic\s+)?[^\s;,]+")
+    url_credentials = re.compile(r"(://)[^/@\s]+:[^/@\s]+@")
+
+    def redact(text: str) -> str:
+        """Keep labels and replace credential values in display strings."""
+        text = secret_assignment.sub(r"\1[已隐藏]", text)
+        text = auth_header.sub(r"\1[已隐藏]", text)
+        return url_credentials.sub(r"\1[已隐藏]@", text)
+
+    arguments: list[str] = []
+    hide_next = False
+    for argument in command.arguments:
+        option, separator, _ = argument.partition("=")
+        secret = bool(secret_option.fullmatch(option))
+        arguments.append("[已隐藏]" if hide_next else f"{option}=[已隐藏]" if secret and separator else redact(argument))
+        hide_next = not hide_next and secret and not separator
+    return {"script": redact(command.script), "executable": redact(command.executable), "cwd": redact(command.cwd),
+            "purpose": redact(purpose), "arguments": arguments}
+
+
+def script_review_reason(source: bytes) -> str:
+    """Recognize direct sensitive Python calls before launching a script."""
+    tree = ast.parse(source)
+    for item in ast.walk(tree):
+        if not isinstance(item, ast.Call):
+            continue
+        function = item.func
+        name = function.attr if isinstance(function, ast.Attribute) else function.id if isinstance(function, ast.Name) else ""
+        if name == "rmtree":
+            return "脚本包含递归删除操作"
+        if name in {"chmod", "chown", "lchmod", "lchown", "fchmod", "fchown"}:
+            return "脚本包含文件权限或所有者修改操作"
+        if name in {"open", "read_text", "read_bytes", "getenv", "get_password", "get_credential"}:
+            values = [*item.args, *([function.value] if isinstance(function, ast.Attribute) else [])]
+            for value in values:
+                if any(isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search(
+                    r"(?i)(?:^|[/\\])(?:\.env(?:$|\.)|\.ssh(?:$|[/\\])|\.git-credentials$|id_(?:rsa|ed25519)$)|(?:PASSWORD|API_KEY|ACCESS_TOKEN|CLIENT_SECRET)$",
+                    node.value,
+                ) for node in ast.walk(value)):
+                    return "脚本可能读取凭据文件或环境变量"
+            if name in {"get_password", "get_credential"}:
+                return "脚本调用凭据读取接口"
+    return ""
 
 
 def routine_command(command: CommandRequest) -> tuple[str, str, tuple, tuple] | None:
@@ -115,18 +165,22 @@ def automatic_command(command: CommandRequest, scope: tuple[str, str, tuple, tup
     return None
 
 
-CommandConfirmation = Callable[[CommandRequest, str], Awaitable[bool]]
+CommandConfirmation = Callable[[CommandRequest, str, bool], Awaitable[str | None]]
+CommandResult = Callable[[str, int | None], None]
 FileExport = Callable[[str, str], Awaitable[None]]
 
 
 @asynccontextmanager
 async def command_approval_channel(confirm: CommandConfirmation, purpose: str,
-                                   export_file: FileExport | None = None) -> AsyncIterator[dict[str, str]]:
+                                   export_file: FileExport | None = None,
+                                   command_result: CommandResult | None = None,
+                                   temporary_script: Path | None = None) -> AsyncIterator[dict[str, str]]:
     """Bind a private loopback channel to the lifetime of just this tool invocation."""
     secret = token_hex(32)
     pending: set[asyncio.Task] = set()
     serial = asyncio.Lock()
     closing = False
+    running: set[str] = set()
 
     async def receive(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Handle one bounded, authenticated command request on each connection."""
@@ -136,11 +190,19 @@ async def command_approval_channel(confirm: CommandConfirmation, purpose: str,
             if not isinstance(supplied, str) or not hmac.compare_digest(supplied, secret):
                 return
             operation = data.pop("operation", "command")
+            if operation == "result" and command_result:
+                identity, code = data.get("identity"), data.get("code")
+                if isinstance(identity, str) and identity in running and (code is None or type(code) is int):
+                    running.remove(identity)
+                    command_result(identity, code)
+                    writer.write(b"allow\n")
+                    await writer.drain()
+                return
             if operation == "command":
                 command = CommandRequest.model_validate(data)
                 if not all(Path(item).is_absolute() for item in (command.script, command.executable, command.cwd)):
                     return
-                action = partial(confirm, command, purpose)
+                action = partial(confirm, command, purpose, temporary_script == Path(command.script))
             elif (operation == "export" and export_file and set(data) == {"source", "destination"}
                   and all(isinstance(value, str) and 0 < len(value) <= 4000 for value in data.values())):
                 action = partial(export_file, data["source"], data["destination"])
@@ -155,7 +217,13 @@ async def command_approval_channel(confirm: CommandConfirmation, purpose: str,
                         return
                     try:
                         result = decision.result()
-                        writer.write(b"allow\n" if operation == "export" or result else b"deny\n")
+                        if operation == "export":
+                            writer.write(b"allow\n")
+                        elif result:
+                            running.add(result)
+                            writer.write(result.encode("ascii") + b"\n")
+                        else:
+                            writer.write(b"deny\n")
                     except (ValueError, OSError) as error:
                         if operation != "export":
                             raise

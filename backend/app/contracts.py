@@ -440,15 +440,20 @@ class WorkspaceApprovalRecord(BaseModel):
     python_export: bool = False
 
 
-class CommandApprovalRecord(BaseModel):
-    """A paused external command tied to one run and execution ID."""
+class CommandDetail(BaseModel):
+    """Display metadata for an external command in the task timeline."""
 
-    run_id: str
     script: str
     executable: str
     arguments: list[str]
     cwd: str
     purpose: str
+
+
+class CommandApprovalRecord(CommandDetail):
+    """A paused external command tied to one run and execution ID."""
+
+    run_id: str
     task_scope: str | None = None
 
 
@@ -473,6 +478,7 @@ class MessageActivity(BaseModel):
     tool_confirmation: ToolConfirmation | None = Field(default=None, exclude_if=lambda value: value is None)
     workspace_approval: WorkspaceApprovalRecord | None = Field(default=None, exclude_if=lambda value: value is None)
     command_approval: CommandApprovalRecord | None = Field(default=None, exclude_if=lambda value: value is None)
+    command_detail: CommandDetail | None = Field(default=None, exclude_if=lambda value: value is None)
     capability_notice: Literal["workspace_command_blocked"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 

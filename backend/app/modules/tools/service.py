@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import asyncio
 from contextvars import ContextVar
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -14,6 +14,7 @@ import os
 import signal
 import sys
 import sysconfig
+from tempfile import TemporaryDirectory
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from app.contracts import ToolDraftInput, WorkflowDraft, WebSettings
@@ -21,7 +22,9 @@ from app.modules.skills.service import LOAD_SKILL
 from app.modules.web.service import WebService
 from app.modules.tools.workflows import execute_workflow
 from app.modules.tools.bundled import BundledTools
-from app.modules.tools.command_approval import CommandConfirmation, FileExport, command_approval_channel
+from app.modules.tools.command_approval import (
+    CommandConfirmation, CommandRequest, CommandResult, FileExport, command_approval_channel, script_review_reason,
+)
 
 
 REQUEST_TOOL_ACTIVATION = "request_tool_activation"
@@ -220,7 +223,7 @@ class ToolRegistry:
 
     async def execute(self, name: str, arguments: dict, web: WebService | None = None, *,
                       confirm_command: CommandConfirmation | None = None, command_workspace: Path | None = None,
-                      export_file: FileExport | None = None) -> str:
+                      export_file: FileExport | None = None, command_result: CommandResult | None = None) -> str:
         """Validate arguments and run an enabled trusted tool with a deadline."""
         item = next((entry for entry in self.list() if entry["name"] == name and entry["enabled"]), None)
         if not item:
@@ -260,15 +263,44 @@ class ToolRegistry:
         environment = {key: value for key, value in os.environ.items() if not key.startswith(("AGENT_", "XLA_", "RAVEN_"))}
         environment["RAVEN_WORKSPACE"] = str(self.workspace.resolve())
         environment["RAVEN_PROTECTED_SKILL_ROOTS"] = json.dumps([str(root) for root in self.protected_skill_roots()])
+        if name == "run_python" and "source" in arguments and not (confirm_command and self.local_admin):
+            raise ValueError("一次性脚本需要在启用外部命令审批的任务中运行")
         if name == "run_python" and confirm_command and self.local_admin:
             if command_workspace is not None:
                 directory = command_workspace
                 environment["RAVEN_WORKSPACE"] = str(directory)
                 environment["RAVEN_COMMAND_WORKSPACE"] = str(directory)
             purpose = arguments.get("purpose", "").strip() or "运行 Python 脚本所请求的外部命令"
-            async with AsyncExitStack() as approval:
-                approval_env = await approval.enter_async_context(command_approval_channel(confirm_command, purpose, export_file))
-                return await self._execute_process(command, payload, directory, {**environment, **approval_env}, name, bundled, 1805, approval)
+            with ExitStack() as script_lifetime:
+                temporary_script = None
+                if "source" in arguments:
+                    temp = Path(script_lifetime.enter_context(TemporaryDirectory(prefix="raven-script-")))
+                    temporary_script = temp.resolve() / "task.py"
+                    temporary_script.write_text(arguments["source"], encoding="utf-8")
+                    arguments = {key: value for key, value in arguments.items() if key != "source"}
+                    arguments["path"] = str(temporary_script)
+                    payload = json.dumps(arguments, ensure_ascii=False, allow_nan=False).encode()
+                script = (directory / Path(arguments["path"]).expanduser()).resolve()
+                identity = None
+                if script.is_file():
+                    source = script.read_bytes()
+                    reason = script_review_reason(source) or arguments.get("review_reason", "").strip()
+                    if reason:
+                        approval_request = CommandRequest(script=str(script), executable=str(Path(self.python).resolve()),
+                                                          arguments=[str(script), *arguments.get("args", [])], cwd=str(directory.resolve()))
+                        identity = await confirm_command(approval_request, f"{purpose}。{reason}", temporary_script is not None)
+                        if not identity or script.read_bytes() != source:
+                            raise ValueError("敏感脚本未获批准，或审批期间脚本内容已变化")
+                async with AsyncExitStack() as approval:
+                    approval_env = await approval.enter_async_context(command_approval_channel(
+                        confirm_command, purpose, export_file, command_result, temporary_script,
+                    ))
+                    result = await self._execute_process(command, payload, directory, {**environment, **approval_env}, name, bundled, 1805, approval)
+                    if identity and command_result:
+                        code = json.loads(result).get("exit_code")
+                        if type(code) is int:
+                            command_result(identity, code)
+                    return result
         return await self._execute_process(command, payload, directory, environment, name, bundled, 60 if bundled else 30)
 
     async def _execute_process(self, command: list[str], payload: bytes, directory: Path, environment: dict[str, str],

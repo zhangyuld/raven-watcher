@@ -38,8 +38,10 @@ export interface ToolConfirmation { run_id: string; name: string; description: s
 export type WorkspaceOperation = 'read' | 'write' | 'delete'
 export interface WorkspaceTarget { path: string; directory: string; operation: WorkspaceOperation }
 export interface WorkspaceApproval { run_id: string; reason: string; targets: WorkspaceTarget[]; remote?: boolean; python_export?: boolean }
-/** Exact external command and its optional task-scoped approval category. */
-export interface CommandApproval { run_id: string; script: string; executable: string; arguments: string[]; cwd: string; purpose: string; task_scope?: 'git' | 'npm' | 'pwsh' | null }
+/** External command displayed in the task timeline. */
+export interface CommandDetail { script: string; executable: string; arguments: string[]; cwd: string; purpose: string }
+/** Pending approval and its optional task-scoped category. */
+export interface CommandApproval extends CommandDetail { run_id: string; task_scope?: 'git' | 'npm' | 'pwsh' | null }
 export interface WorkspaceDecision { mode: 'task' | 'remember' | 'deny'; selected: number[]; directories: number[] }
 export interface WorkspaceRule { id: string; path: string; operation: WorkspaceOperation; recursive: boolean; remote?: boolean }
 
@@ -55,7 +57,7 @@ export interface MessageTokenUsage {
 /** A persisted message, with reasoning kept separate from the answer. */
 export interface Message { action_pending?: boolean; turn_user_id?: string; attachments?: ChatAttachment[]; attachment_ids?: string[]; extraction_available?: boolean; assistant_name?: string; persona_id?: string; created_at?: string; sent_at?: string; started_at?: string; finished_at?: string; duration_ms?: number | null; token_usage?: MessageTokenUsage | null; action_error?: string; web_sources?: WebSource[]; id: string; role: 'user' | 'assistant' | 'event'; discussion_id?: string; reply_to_id?: string; event_kind?: string; model_name?: string; connection_name?: string; content: string; reasoning: string; status: RunStatus; error: string; activities: MessageActivity[]; citations?: KnowledgeCitation[]; capability_references?: MessageCapability[] }
 /** Search/tool progress or recoverable failure belonging to one assistant bubble. */
-export interface MessageActivity { text: string; level: 'info' | 'error'; created_at: string; artifacts?: ToolArtifact[]; reasoning_offset?: number; execution_id?: string; execution_stage?: 'started' | 'completed' | 'failed'; tool_confirmation?: ToolConfirmation; workspace_approval?: WorkspaceApproval; command_approval?: CommandApproval; capability_notice?: 'workspace_command_blocked' }
+export interface MessageActivity { text: string; level: 'info' | 'error'; created_at: string; artifacts?: ToolArtifact[]; reasoning_offset?: number; execution_id?: string; execution_stage?: 'started' | 'completed' | 'failed'; tool_confirmation?: ToolConfirmation; workspace_approval?: WorkspaceApproval; command_approval?: CommandApproval; command_detail?: CommandDetail; capability_notice?: 'workspace_command_blocked' }
 /** Sanitized Markdown preview and the exact source text of each fenced/indented code block. */
 export interface RenderedMarkdown { html: string; codeBlocks: string[] }
 /** Ten recent messages or an older page, ordered chronologically for display. */
@@ -77,7 +79,7 @@ export interface Run { discussion?: boolean; id: string; message_id: string; sta
 /** Authoritative JSON output snapshot; unchanged heartbeats carry no message payload. */
 export interface RunPollPage { cursor: number; changed: boolean; terminal: boolean; run: Run; messages: Message[] }
 /** Normalized backend stream event. */
-export interface RunEvent { messages?: Message[]; type: 'snapshot' | 'speaker' | 'member_event' | 'reply_done' | 'text' | 'reset' | 'reasoning' | 'tool' | 'done' | 'error' | 'citations' | 'sources'; item?: Message; message_id?: string; discussion?: boolean; text?: string; level?: 'info' | 'error'; created_at?: string; status?: RunStatus; message?: string; items?: KnowledgeCitation[]; sources?: WebSource[]; artifacts?: ToolArtifact[]; started_at?: string; finished_at?: string; duration_ms?: number | null; token_usage?: MessageTokenUsage; reasoning_offset?: number; execution_id?: string; execution_stage?: 'started' | 'completed' | 'failed'; tool_confirmation?: ToolConfirmation; workspace_approval?: WorkspaceApproval; command_approval?: CommandApproval; capability_notice?: 'workspace_command_blocked' }
+export interface RunEvent { messages?: Message[]; type: 'snapshot' | 'speaker' | 'member_event' | 'reply_done' | 'text' | 'reset' | 'reasoning' | 'tool' | 'done' | 'error' | 'citations' | 'sources'; item?: Message; message_id?: string; discussion?: boolean; text?: string; level?: 'info' | 'error'; created_at?: string; status?: RunStatus; message?: string; items?: KnowledgeCitation[]; sources?: WebSource[]; artifacts?: ToolArtifact[]; started_at?: string; finished_at?: string; duration_ms?: number | null; token_usage?: MessageTokenUsage; reasoning_offset?: number; execution_id?: string; execution_stage?: 'started' | 'completed' | 'failed'; tool_confirmation?: ToolConfirmation; workspace_approval?: WorkspaceApproval; command_approval?: CommandApproval; command_detail?: CommandDetail; capability_notice?: 'workspace_command_blocked' }
 /** Chat state retained while navigating between pages. */
 export interface ChatState { submitting: boolean; recoveryNotice: string; conversations: Conversation[]; messages: Message[]; activeId: string; pendingConversationId: string; switching: boolean; run: Run | null; busy: boolean; loading: boolean; error: string; selection: ModelSelection; personaId: string; personaIds: string[]; selectionSaving: boolean; nextCursor: string | null; hasMore: boolean; olderLoading: boolean; olderError: string; historyRevision: number }
 

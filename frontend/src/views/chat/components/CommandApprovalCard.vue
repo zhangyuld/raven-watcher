@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { decideCommand } from '@/api/chat/commandApproval'
 import { useAccountStore } from '@/stores/account'
 import type { CommandApproval } from '@/types/chat'
+import CommandDetails from './CommandDetails.vue'
 
 /** Proposed command and identity from the waiting task event. */
 const props = defineProps<{ approval: CommandApproval; identity: string }>()
@@ -32,13 +33,7 @@ async function decide(allow: boolean, reuse = false): Promise<void> {
 <template>
   <section class="command-approval" aria-label="外部命令审批">
     <strong>外部命令审批</strong>
-    <dl>
-      <dt>脚本</dt><dd><code>{{ approval.script }}</code></dd>
-      <dt>可执行文件</dt><dd><code>{{ approval.executable }}</code></dd>
-      <dt>参数</dt><dd><code>{{ JSON.stringify(approval.arguments) }}</code></dd>
-      <dt>工作目录</dt><dd><code>{{ approval.cwd }}</code></dd>
-      <dt>脚本用途</dt><dd>{{ approval.purpose }}</dd>
-    </dl>
+    <CommandDetails :command="approval" />
     <p>获批命令及其子进程按主机权限运行。</p>
     <p v-if="approval.task_scope">任务内授权覆盖当前执行文件和工作目录下的{{ scopes[approval.task_scope] }}。</p>
     <p v-if="!account.state.account?.admin">请使用管理员账号处理。</p>
@@ -58,9 +53,6 @@ async function decide(allow: boolean, reuse = false): Promise<void> {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 12px;
-  dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin-block: 8px; }
-  dt { color: var(--text-muted); }
-  dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   p { margin: 6px 0; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .el-button { margin: 0; }

@@ -610,11 +610,22 @@
     {
       "name": "run_python",
       "display_name": "运行Python脚本",
-      "description": "在本机运行一个 Python 脚本文件，返回退出码、stdout 和 stderr。把生成的脚本放在账户工作目录，脚本不能修改技能目录。要执行外部命令时，使用 subprocess.run 的参数列表和 shell=False，并填写 purpose 说明脚本用途。每次直接调用都暂停等待管理员批准。普通 Python 文件写入仍限于账户工作目录与系统临时目录。脚本输出不会自动转成聊天附件。",
+      "description": "在本机运行 Python 脚本，返回退出码、stdout 和 stderr。一次性脚本传 source，执行后自动清理；已有脚本传 path。执行外部命令时使用 subprocess.run 参数列表和 shell=False。若脚本涉及敏感操作，填写 review_reason。",
       "script": "run_python.py",
       "parameters": {
         "type": "object",
         "properties": {
+          "source": {
+            "type": "string",
+            "description": "一次性 Python 源码，与 path 二选一。需要在同一脚本内连续执行的步骤可合并。",
+            "minLength": 1,
+            "maxLength": 65536
+          },
+          "review_reason": {
+            "type": "string",
+            "description": "若上下文显示会丢弃未提交改动、批量永久删除、修改系统权限或读取凭据，说明敏感操作及目标，发起人工审批。",
+            "maxLength": 1000
+          },
           "path": {
             "type": "string",
             "description": "要运行的脚本路径，例如 脚本/处理.py；相对路径基于当前账户工作目录，也支持绝对路径或 ~ 开头（任意扩展名均可）",
@@ -640,9 +651,7 @@
             "maxLength": 1000
           }
         },
-        "required": [
-          "path"
-        ],
+        "oneOf": [{"required": ["path"]}, {"required": ["source"]}],
         "additionalProperties": false
       },
       "enabled": false,

@@ -8,6 +8,7 @@ import { useAccountStore } from '@/stores/account'
 import { visibleTaskActivities } from '../utils/taskActivities'
 import WorkspaceApprovalCard from './WorkspaceApprovalCard.vue'
 import CommandApprovalCard from './CommandApprovalCard.vue'
+import CommandDetails from './CommandDetails.vue'
 import type { Message, MessageActivity } from '@/types/chat'
 /** Reasoning, execution and errors remain separate from the answer and reference list. */
 const props = defineProps<{ message: Message; elapsed: string; actionDisabled?: boolean }>()
@@ -150,6 +151,8 @@ watch([viewport, running, () => props.message.reasoning, activities], () => {
               </section>
               <details v-else-if="entry.start.execution_id">
                 <summary :class="{ error: entry.latest.level === 'error' }">{{ entry.latest.text }}</summary>
+                <CommandDetails v-if="entry.start.command_detail || entry.start.command_approval"
+                  :command="(entry.start.command_detail || entry.start.command_approval)!" />
                 <p>{{ entry.start.text }}<template v-if="entry.start !== entry.latest"> → {{ entry.latest.text }}</template></p>
               </details>
               <span v-else :class="{ error: entry.latest.level === 'error' }">{{ entry.latest.text }}</span>
@@ -157,7 +160,18 @@ watch([viewport, running, () => props.message.reasoning, activities], () => {
           </ol>
           <template v-else>
           <section v-if="message.reasoning" class="reasoning"><h4>思考内容 / 推理摘要</h4><div>{{ message.reasoning }}</div></section>
-          <section v-if="activities.length" class="activity-log"><h4>执行记录 / 工具执行</h4><ol><li v-for="(item, index) in activities" :key="index" :class="{ error: item.level === 'error' }">{{ item.text }}</li></ol></section>
+          <section v-if="activities.length" class="activity-log">
+            <h4>执行记录 / 工具执行</h4>
+            <ol>
+              <li v-for="(item, index) in activities" :key="index" :class="{ error: item.level === 'error' }">
+                <details v-if="item.command_detail || item.command_approval">
+                  <summary>{{ item.text }}</summary>
+                  <CommandDetails :command="(item.command_detail || item.command_approval)!" />
+                </details>
+                <template v-else>{{ item.text }}</template>
+              </li>
+            </ol>
+          </section>
           </template>
           <p v-if="message.error" class="error">{{ message.error }}</p>
           <p v-if="message.action_error" class="error" role="alert">{{ message.action_error }}</p>

@@ -52,6 +52,53 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
         view = self.manager.create(RunInput(conversation_id=self.conversation["id"], text=text), self.settings, "model-secret")
         return [event async for event in self.manager.events(view["id"])]
 
+    async def test_inline_python_is_removed_after_execution_and_rejected_review(self) -> None:
+        """Clean up managed scripts while leaving existing workspace files alone."""
+        self.tools.set_enabled("run_python", True)
+        existing = self.tools.workspace / "existing.py"
+        existing.write_text("print('keep')", encoding="utf-8")
+        reviewed: list[Path] = []
+
+        async def deny(command, purpose, managed):
+            self.assertTrue(managed)
+            self.assertIn("递归删除", purpose)
+            path = Path(command.script)
+            self.assertTrue(path.is_file())
+            reviewed.append(path)
+            return None
+
+        result = json.loads(await self.tools.execute("run_python", {"source": "print(__file__)"},
+                                                    confirm_command=deny, command_workspace=self.tools.workspace))
+        temporary = Path(result["stdout"].strip())
+        self.assertFalse(temporary.parent.exists())
+        with self.assertRaisesRegex(ValueError, "敏感脚本未获批准"):
+            await self.tools.execute("run_python", {"source": "import shutil\nshutil.rmtree('example')"},
+                                     confirm_command=deny, command_workspace=self.tools.workspace)
+        self.assertEqual(len(reviewed), 1)
+        self.assertFalse(reviewed[0].parent.exists())
+        self.assertTrue(existing.is_file())
+
+    async def test_inline_python_is_removed_when_review_is_cancelled(self) -> None:
+        """Cancel a pending sensitive script without leaving its temporary file."""
+        self.tools.set_enabled("run_python", True)
+        pending = asyncio.get_running_loop().create_future()
+
+        async def wait_for_review(command, purpose, managed):
+            pending.set_result(Path(command.script))
+            await asyncio.Event().wait()
+
+        task = asyncio.create_task(self.tools.execute(
+            "run_python", {"source": "print('pending')", "review_reason": "需人工确认的测试操作"},
+            confirm_command=wait_for_review, command_workspace=self.tools.workspace,
+        ))
+        try:
+            script = await asyncio.wait_for(pending, 5)
+            self.assertTrue(script.is_file())
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertFalse(script.parent.exists())
+
     async def test_plain_chat_completion_notifies_only_its_origin(self) -> None:
         """A plain SSE reply delivers one host or remote notice, even if observed again."""
         async def stream(_provider, _messages, _schemas):
@@ -265,8 +312,8 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(bool(item.get("command_approval")) for item in history), 2)
 
     @unittest.skipUnless(shutil.which("git"), "Git is needed for subprocess approval coverage")
-    async def test_command_scope_reuses_queries_but_not_sensitive_commands_or_other_runs(self) -> None:
-        """One explicit grant covers a second query, while a fresh run and mutations still pause."""
+    async def test_workspace_git_runs_directly_while_destructive_commands_still_pause(self) -> None:
+        """Queries and cached diffs execute inside the workspace; a hard reset still asks."""
         self.tools.set_enabled("run_python", True)
         git = str(Path(shutil.which("git")).resolve())
         script = self.tools.workspace / "queries.py"
@@ -275,6 +322,7 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
             f"git = {git!r}\n"
             "subprocess.run([git, '--version'], check=True)\n"
             "subprocess.run([git, 'status', '--short'], capture_output=True)\n"
+            "subprocess.run([git, '-C', '.', 'diff', '--cached', '--stat'], capture_output=True)\n"
             "try:\n"
             "    subprocess.run([git, 'reset', '--hard'], capture_output=True)\n"
             "except PermissionError:\n"
@@ -293,22 +341,24 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, environment, clear=True), patch.object(Provider, "stream", stream), \
                 patch.object(self.manager, "_notify_desktop") as notice:
             for _ in range(2):
-                approvals = []
+                approvals, direct = [], []
                 view = self.manager.create(RunInput(conversation_id=self.conversation["id"], text="检查 Git"), self.settings, "model-secret")
                 async with asyncio.timeout(20):
                     async for event in self.manager.events(view["id"]):
                         value = json.loads(event.removeprefix("data: "))
                         if approval := value.get("command_approval"):
                             identity = value["execution_id"]
-                            scope = approval["task_scope"]
-                            approvals.append((approval["arguments"], scope))
-                            if scope is None:
+                            approvals.append((approval["arguments"], approval["task_scope"]))
+                            if approval["task_scope"] is None:
                                 with self.assertRaisesRegex(ValueError, "单次审批"):
                                     self.manager.resolve_command_confirmation(view["id"], identity, True, reuse=True)
-                            self.manager.resolve_command_confirmation(view["id"], identity, bool(scope), reuse=bool(scope))
-                self.assertEqual(approvals, [(["--version"], "git"), (["reset", "--hard"], None)])
+                            self.manager.resolve_command_confirmation(view["id"], identity, False)
+                        if str(value.get("text", "")).startswith("工作区内直接执行"):
+                            direct.append(value["text"])
+                self.assertEqual(approvals, [(["reset", "--hard"], None)])
+                self.assertEqual(len(direct), 3)
             self.assertEqual([args[1] for args, _ in notice.call_args_list],
-                             ["approval", "approval", "completed"] * 2)
+                             ["approval", "completed"] * 2)
 
     async def test_automatic_approval_is_silent_and_leaves_destructive_python_manual(self) -> None:
         """Exercise the toggle with real subprocesses and verify approval notifications."""
@@ -342,18 +392,29 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(enabled=enabled), patch.object(self.manager, "_notify_desktop") as notice:
                     self.settings.auto_approve_safe_operations = enabled
                     view = self.manager.create(RunInput(conversation_id=self.conversation["id"], text="检查运行环境"), self.settings, "model-secret")
-                    approvals, automatic = [], []
+                    approvals, automatic, exit_ids = [], [], []
+                    version_identity = None
                     async with asyncio.timeout(20):
                         async for event in self.manager.events(view["id"]):
                             value = json.loads(event.removeprefix("data: "))
                             if approval := value.get("command_approval"):
                                 argument = approval["arguments"][0]
                                 approvals.append(argument)
+                                if argument == "--version":
+                                    version_identity = value["execution_id"]
                                 self.manager.resolve_command_confirmation(view["id"], value["execution_id"], argument == "--version")
                             if value.get("text", "").startswith("帮我审批已放行"):
                                 automatic.append(value["text"])
+                                self.assertTrue(value["execution_id"])
+                                version_identity = value["execution_id"]
+                                self.assertEqual(value["command_detail"]["arguments"], ["--version"])
+                                self.assertEqual(Path(value["command_detail"]["script"]), script.resolve())
+                            if value.get("text") == "命令已退出（退出码 0）":
+                                exit_ids.append(value["execution_id"])
                     self.assertEqual(approvals, ["-c"] if enabled else ["--version", "-c"])
                     self.assertEqual(automatic, ["帮我审批已放行：Python 版本查询"] if enabled else [])
+                    self.assertIsNotNone(version_identity)
+                    self.assertEqual(exit_ids, [version_identity])
                     self.assertEqual([call.args[1] for call in notice.call_args_list],
                                      ["approval"] * len(approvals) + ["completed"])
                     self.assertTrue(database.exists())

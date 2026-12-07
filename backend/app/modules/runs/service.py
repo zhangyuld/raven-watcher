@@ -22,7 +22,8 @@ from app.modules.providers.usage import summarize_usage, usage_scope
 from app.modules.providers.diagnostics import record_failure
 from app.modules.skills.service import LOAD_SKILL, MAX_AUTOMATIC_SKILLS, SKILL_BUDGET, SkillRegistry
 from app.modules.tools.service import REQUEST_TOOL_ACTIVATION, ToolRegistry, remote_tool_request
-from app.modules.tools.command_approval import CommandRequest, automatic_command, routine_command
+from app.modules.tools.command_approval import CommandRequest, automatic_command, command_display, routine_command
+from app.modules.tools.command_policy import workspace_command
 from app.modules.tools.artifact_preview import retain_final_artifacts
 from app.modules.web.service import WebService
 from datetime import datetime, timezone
@@ -366,7 +367,8 @@ class RunManager:
             schemas.append(WORKSPACE_SCHEMA)
             messages[0]["content"] += f"\n本轮工作区：{workspace}。读写、删除或移动文件请调用 workspace_files；相对路径以工作区为根。将同批文件操作合并发起审批。不要用脚本或其他工具绕过此范围。"
             if any(schema["function"]["name"] == "run_python" for schema in schemas):
-                messages[0]["content"] += ("\n用户明确要求执行外部命令时，先用 workspace_files 写入 Python 脚本，再用 run_python 执行该脚本。"
+                messages[0]["content"] += ("\n一次性脚本直接通过 run_python 的 source 提交，结束后自动清理；已有脚本使用 path。"
+                                           "仅在用户要求留存或任务交付需要复用时保存脚本。发现敏感操作时填写 review_reason。"
                                            "在脚本内用 subprocess.run 的参数列表调用实际命令，使用 shell=False。"
                                            "PowerShell 可以用 pwsh、-NoProfile、-NonInteractive、-Command 和命令正文作为独立参数。"
                                            "外部命令由审批流程处理。不要仅因没有独立终端而拒绝，也不要在技能目录生成脚本。"
@@ -562,6 +564,8 @@ class RunManager:
                     activity["workspace_approval"] = event["workspace_approval"]
                 if event.get("command_approval"):
                     activity["command_approval"] = event["command_approval"]
+                if event.get("command_detail"):
+                    activity["command_detail"] = event["command_detail"]
                 if event.get("capability_notice"):
                     activity["capability_notice"] = event["capability_notice"]
                 if event.get("artifacts"):
@@ -647,32 +651,43 @@ class RunManager:
 
         command_grants: set[tuple[str, str, tuple, tuple]] = set()
 
-        async def confirm_command(command: CommandRequest, purpose: str) -> bool:
+        async def confirm_command(command: CommandRequest, purpose: str, managed_script: bool) -> str | None:
             """Reuse a scoped grant or pause just this subprocess for an explicit decision."""
             validate_command_workspace(command)
             scope = routine_command(command)
+            identity = uuid4().hex
+            detail = command_display(command, purpose)
+            if self.tools.privileged:
+                try:
+                    root = command_workspace or local_path(str(self.tools.workspace))
+                    if summary := workspace_command(command, root):
+                        publish({"type": "tool", "execution_id": identity, "execution_stage": "started",
+                                 "command_detail": detail, "text": f"工作区内直接执行：{summary}"})
+                        return identity
+                except (OSError, ValueError, RuntimeError):
+                    pass
             if snapshot["settings"].get("auto_approve_safe_operations") and self.tools.privileged:
                 try:
                     root = command_workspace or local_path(str(self.tools.workspace))
                     working, script = local_path(command.cwd), local_path(command.script)
-                    if working.is_relative_to(root) and script.is_relative_to(root):
+                    if working.is_relative_to(root) and (managed_script or script.is_relative_to(root)):
                         operation = automatic_command(command, scope, root, self.tools.python)
                         if operation:
-                            publish({"type": "tool", "text": f"帮我审批已放行：{operation}"})
-                            return True
+                            publish({"type": "tool", "execution_id": identity, "execution_stage": "started",
+                                     "command_detail": detail, "text": f"帮我审批已放行：{operation}"})
+                            return identity
                 except (OSError, ValueError, RuntimeError):
                     pass
             if scope is not None and scope in command_grants:
-                publish({"type": "tool", "text": f"已按本任务授权放行 {scope[0]} 常规查询"})
-                return True
-            identity = uuid4().hex
+                publish({"type": "tool", "execution_id": identity, "execution_stage": "started",
+                         "command_detail": detail, "text": f"已按本任务授权放行 {scope[0]} 常规查询"})
+                return identity
             decision = asyncio.get_running_loop().create_future()
             run.command_confirmation = (identity, decision, scope is not None)
             event = {"type": "tool", "execution_id": identity}
             try:
                 publish({**event, "execution_stage": "started", "text": "等待外部命令审批", "command_approval": {
-                    "run_id": run.view["id"], "purpose": purpose, "task_scope": scope[0] if scope else None,
-                    **command.model_dump(exclude={"standard_environment"}),
+                    "run_id": run.view["id"], "task_scope": scope[0] if scope else None, **detail,
                 }})
                 self._notify_desktop(run, "approval", identity)
                 try:
@@ -690,19 +705,26 @@ class RunManager:
                             allowed, text = False, "工作目录或命令范围已变化，外部命令未启动"
                 except TimeoutError:
                     allowed, text = False, "外部命令审批已超时"
-                publish({**event, "execution_stage": "completed", "text": text})
-                return allowed
+                publish({**event, "execution_stage": "started" if allowed else "completed", "text": text})
+                return identity if allowed else None
             except asyncio.CancelledError:
                 publish({**event, "execution_stage": "completed", "text": "外部命令审批已结束"})
                 raise
             finally:
                 run.command_confirmation = None
 
+        def record_command_result(identity: str, code: int | None) -> None:
+            """Publish the observed subprocess result on its original timeline entry."""
+            publish({"type": "tool", "execution_id": identity, "execution_stage": "completed" if code == 0 else "failed",
+                     "level": "info" if code == 0 else "error",
+                     "text": "命令未能启动" if code is None else f"命令已退出（退出码 {code}）"})
+
         async def run_python(**arguments) -> str:
             """Invoke Python with the approval broker for this run."""
             return await self.tools.execute("run_python", arguments, web, confirm_command=confirm_command,
                                             command_workspace=command_workspace,
-                                            export_file=export_broker.export_file if export_broker else None)
+                                            export_file=export_broker.export_file if export_broker else None,
+                                            command_result=record_command_result)
 
         try:
             if run.image_intent is not None:
