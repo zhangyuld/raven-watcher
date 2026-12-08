@@ -10,7 +10,7 @@ import (
 const remoteID = `[a-zA-Z0-9_-]+`
 
 var remoteCommonRoutes = map[string]*regexp.Regexp{
-	http.MethodGet:    regexp.MustCompile(`^/(chat-search|chat-drafts|settings|tools|skills|knowledge/libraries|cognition/settings|conversations(/archived)?|chat/submissions/[a-zA-Z0-9-]{1,80}|cognition/messages/` + remoteID + `/extractions(/` + remoteID + `/diagnostic)?|(knowledge|cognition)/citations/` + remoteID + `|conversations/` + remoteID + `/(messages|message-window|active-run)|runs/` + remoteID + `/(observe|poll)|(chat-attachments|tool-artifacts)/` + remoteID + `(/(content|preview|layout))?)$`),
+	http.MethodGet:    regexp.MustCompile(`^/(chat-search|chat-drafts|settings|tools|skills|knowledge/libraries|cognition/settings|conversations(/archived)?|chat/submissions/[a-zA-Z0-9-]{1,80}|cognition/messages/` + remoteID + `/extractions(/` + remoteID + `/diagnostic)?|(knowledge|cognition)/citations/` + remoteID + `|conversations/` + remoteID + `/(messages|message-window|active-run|workspace-files)|runs/` + remoteID + `/(observe|poll)|(chat-attachments|tool-artifacts)/` + remoteID + `(/(content|preview|layout))?)$`),
 	http.MethodPost:   regexp.MustCompile(`^/(chat/(submit|telemetry)|conversations|runs|runs/` + remoteID + `/(cancel|tool-confirmation/` + remoteID + `/skip)|conversations/` + remoteID + `/(discussion/continue|messages/(` + remoteID + `/regenerate|delete))|connections/` + remoteID + `/activate|chat-attachments)$`),
 	http.MethodPut:    regexp.MustCompile(`^/(chat-drafts/` + remoteID + `|settings(/theme)?|personas|conversations/` + remoteID + `/(title|pin|model|persona|memory|archive|workspace-active))$`),
 	http.MethodDelete: regexp.MustCompile(`^/(conversations|connections|chat-attachments)/` + remoteID + `$`),

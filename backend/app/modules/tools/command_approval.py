@@ -24,6 +24,7 @@ class CommandRequest(BaseModel):
     arguments: list[str] = Field(max_length=256)
     cwd: str = Field(min_length=1, max_length=4000)
     standard_environment: bool = False
+    directory_overrides: dict[str, str] = Field(default_factory=dict, max_length=12)
 
 
 def command_display(command: CommandRequest, purpose: str) -> dict:
@@ -174,7 +175,8 @@ FileExport = Callable[[str, str], Awaitable[None]]
 async def command_approval_channel(confirm: CommandConfirmation, purpose: str,
                                    export_file: FileExport | None = None,
                                    command_result: CommandResult | None = None,
-                                   temporary_script: Path | None = None) -> AsyncIterator[dict[str, str]]:
+                                   temporary_script: Path | None = None,
+                                   prepare_output: Callable[[str], None] | None = None) -> AsyncIterator[dict[str, str]]:
     """Bind a private loopback channel to the lifetime of just this tool invocation."""
     secret = token_hex(32)
     pending: set[asyncio.Task] = set()
@@ -190,6 +192,13 @@ async def command_approval_channel(confirm: CommandConfirmation, purpose: str,
             if not isinstance(supplied, str) or not hmac.compare_digest(supplied, secret):
                 return
             operation = data.pop("operation", "command")
+            if operation == "created-output" and prepare_output:
+                path = data.get("path")
+                if isinstance(path, str) and 0 < len(path) <= 4000:
+                    prepare_output(path)
+                    writer.write(b"allow\n")
+                    await writer.drain()
+                return
             if operation == "result" and command_result:
                 identity, code = data.get("identity"), data.get("code")
                 if isinstance(identity, str) and identity in running and (code is None or type(code) is int):
@@ -225,8 +234,6 @@ async def command_approval_channel(confirm: CommandConfirmation, purpose: str,
                         else:
                             writer.write(b"deny\n")
                     except (ValueError, OSError) as error:
-                        if operation != "export":
-                            raise
                         writer.write(json.dumps({"error": str(error)[:800]}, ensure_ascii=False).encode("utf-8") + b"\n")
                     await writer.drain()
                 finally:

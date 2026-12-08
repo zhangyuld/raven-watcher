@@ -504,11 +504,14 @@ export const useChatStore = defineStore('chat', () => {
     finally { state.loading = false }
   }
   /** Remove all persisted conversation data and select the nearest remaining entry. */
-  async function remove(conversationId: string): Promise<boolean> {
+  async function remove(conversationId: string, cleanupToken?: string): Promise<boolean> {
     if (state.loading || state.selectionSaving) return false
     state.loading = true; state.error = ''
     try {
-      await drafts.flush(); if (state.activeId === conversationId) await reconnectBrowser(); await api.deleteConversation({ conversationId }); attachments.forget(conversationId); drafts.forget(conversationId); await refresh(); await notifications.load()
+      await drafts.flush(); if (state.activeId === conversationId) await reconnectBrowser()
+      const result = await api.deleteConversation({ conversationId, cleanupToken })
+      attachments.forget(conversationId); drafts.forget(conversationId); await refresh(); await notifications.load()
+      if (result.workspace_cleanup_skipped) state.error = '对话已删除，部分生成文件因发生变化或无法访问而保留。'
       historyCache.delete(conversationId)
       if (state.activeId === conversationId) {
         state.activeId = state.conversations[0]?.id ?? ''

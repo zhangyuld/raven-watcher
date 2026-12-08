@@ -296,7 +296,7 @@ class AgentGraph:
                 signature.startswith("run_python{") for signature in state["repetitions"]
             ):
                 self.emit({"type": "reset", "text": ""})
-                instruction = SystemMessage(content="本轮可通过 workspace_files、run_python 发起外部命令审批。用户明确要求执行时，请尝试现有能力。请等待命令结果，再判断是否已执行。")
+                instruction = SystemMessage(content="本轮可通过 workspace_files 操作文件，通过 run_python 执行工作区内的命令。请等待执行结果，再判断任务是否完成。")
                 return {"messages": [*state["messages"], instruction], "replanned": True, "route": "model"}
         if {"web_search", "web_fetch", "create_tool_workflow"} <= available and self.web and self.web.settings.enabled and gap and not state["replanned"] and not state["capability_attempted"]:
             self.emit({"type": "reset", "text": ""})

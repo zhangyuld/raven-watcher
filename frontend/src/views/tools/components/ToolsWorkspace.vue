@@ -7,10 +7,6 @@ import { getAutomaticCapability, saveAutomaticCapability } from '@/api/settings/
 import type { Tool, ToolAccess, ToolDraft } from '@/types/tools'
 import ToolEditor from '@/views/tools/components/ToolEditor.vue'
 import ToolList from '@/views/tools/components/ToolList.vue'
-import WorkspaceRules from './WorkspaceRules.vue'
-import { webClient } from '@/api/desktop/browser'
-import { useAccountStore } from '@/stores/account'
-const account = useAccountStore()
 /** Report draft and operation state to the settings container. */
 const emit = defineEmits<{ dirty: [value: boolean]; busy: [value: boolean] }>()
 const editor = ref<InstanceType<typeof ToolEditor> | null>(null)
@@ -130,7 +126,6 @@ onMounted(load)
 		<p class="muted">通用搜索与网页读取在“联网搜索”中配置。内置文档、表格和图表工具可按需停用；文件默认保存到数据目录的 workspaces 文件夹。删除文件和执行 Python 默认关闭。模型生成的 Python 仍保存为禁用候选，需审查后启用。</p>
 		<p v-if="state.error" class="error">{{ state.error }}</p>
 		<p v-if="state.result" role="status">{{ state.result }}</p>
-		<WorkspaceRules v-if="!webClient && account.state.account?.admin" />
 		<ToolList :tools="state.tools" :disabled="state.saving || state.loading" @toggle="toggle" @access="changeAccess" />
 		<ToolEditor ref="editor" :saving="state.saving" @save="save" @dirty="emit('dirty', $event)" />
 	</div>

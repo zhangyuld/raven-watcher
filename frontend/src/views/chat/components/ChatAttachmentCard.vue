@@ -71,6 +71,7 @@ onBeforeUnmount(() => { disposed = true; urls.forEach(url => URL.revokeObjectURL
       <el-icon v-else :size="24"><component :is="item.status === 'failed' ? RefreshRight : typeIcon" /></el-icon>
       <span class="attachment-name">{{ item.name }}</span>
       <span v-if="item.status || loading || error" class="attachment-status">{{ item.status === 'failed' ? '点击重试' : item.status === 'uploading' ? '处理中…' : item.status === 'loading' || loading ? '加载中…' : '读取失败' }}</span>
+      <span v-if="item.error || error" class="attachment-error">{{ item.error || error }}</span>
     </button>
     <el-button v-if="removable" class="attachment-remove" circle size="small" :disabled="disabled" :aria-label="`移除附件 ${item.name}`" :title="`移除 ${item.name}`" @click.stop="emit('remove', item.id)"><el-icon><Close /></el-icon></el-button>
     <AttachmentImagePreview v-if="preview" :open="preview" :name="item.name" :src="image" :error="error" :downloading="loading" @close="preview = false" @download="download" />
@@ -84,6 +85,11 @@ onBeforeUnmount(() => { disposed = true; urls.forEach(url => URL.revokeObjectURL
   .attachment-name { width: 100%; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; z-index: 1; }
   &:has(img) .attachment-name { align-self: stretch; position: absolute; bottom: 0; left: 0; padding: 2px 5px; box-sizing: border-box; color: #fff; background: #0008; }
   .attachment-status { font-size: 10px; }
+  &.failed {
+    flex-basis: 144px; width: 144px; height: auto; min-height: 80px;
+    .attachment-open { padding-inline: 18px; }
+    .attachment-error { font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; color: var(--el-color-danger); }
+  }
   .attachment-remove { position: absolute; right: 2px; top: 2px; width: 21px; height: 21px; padding: 2px; opacity: 0; background: var(--surface); transition: opacity .12s; }
   &:hover .attachment-remove, &:focus-within .attachment-remove { opacity: 1; }
   @media (hover: none) { .attachment-remove { opacity: 1; } }

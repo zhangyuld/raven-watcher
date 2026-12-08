@@ -8,6 +8,7 @@ import { rebaseCapabilityPositions } from '../utils/capabilityPositions'
 import { useMobileLayout } from '@/hooks/layout/useMobileLayout'
 import { useComposerFocus } from '@/hooks/chat/useComposerFocus'
 import { useChatDraftsStore } from '@/stores/chatDrafts'
+import { webClient } from '@/api/desktop/browser'
 import { useChatAttachmentsStore } from '@/stores/chatAttachments'
 import ChatAttachmentStrip from './ChatAttachmentStrip.vue'
 import InlineCapabilityInput from './InlineCapabilityInput.vue'
@@ -23,6 +24,7 @@ const attachments = useChatAttachmentsStore()
 const attachmentCards = computed(() => attachments.cards(props.conversationId))
 const fileInput = ref<HTMLInputElement>()
 const attachmentBlocked = computed(() => attachments.blocked(props.conversationId))
+const nativeAttachmentSource = computed(() => attachments.state.nativeImport[props.conversationId])
 const stopAvailable = computed(() => props.busy && props.canStop)
 const actionLabel = computed(() => stopAvailable.value ? (props.discussion ? '停止讨论' : '停止任务') : props.submitting ? '正在发送' : '发送消息')
 /** Dispatch the primary action for the currently displayed conversation. */
@@ -104,7 +106,11 @@ function submit(): void {
 	}
 }
 /** Add explicitly selected files without replacing the current text. */
-function chooseFiles(): void { void closePicker(); fileInput.value?.click() }
+function chooseFiles(): void {
+	void closePicker()
+	if (webClient) fileInput.value?.click()
+	else void attachments.chooseNative(props.conversationId)
+}
 /** Close the plus menu before the host opens its directory dialog. */
 function chooseWorkspace(): void { void closePicker(); emit('chooseWorkspace') }
 /** Clear the native input so the same file can be selected again after removal. */
@@ -149,13 +155,13 @@ function handleKey(event: KeyboardEvent): void {
 		</div>
 		<div class="composer" data-capability-editor>
 			<Transition name="mobile-picker" :css="mobile">
-				<CapabilityPicker v-if="capabilitiesOpen ? canOpenPlus : mention.open && !disabled" ref="picker" :candidates="disabled ? [] : candidates" :selected="selected" :query="capabilitiesOpen ? '' : mention.query" :allow-files="capabilitiesOpen && !disabled"
+				<CapabilityPicker v-if="capabilitiesOpen ? canOpenPlus : mention.open && !disabled" ref="picker" :candidates="disabled ? [] : candidates" :selected="selected" :query="capabilitiesOpen ? '' : mention.query" :allow-files="capabilitiesOpen && !disabled && !nativeAttachmentSource"
 					:workspace-action-label="capabilitiesOpen ? workspaceActionLabel : undefined"
 					@files="chooseFiles" @choose-workspace="chooseWorkspace" @select="chooseCapability" @close="closePicker" />
 			</Transition>
-			<input ref="fileInput" class="file-input" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.docx,.ppt,.pptx,.xlsx,.xls,.csv,.tsv,.md,.markdown,.txt" aria-label="选择聊天附件" @change="filesChanged" />
+			<input v-if="webClient" ref="fileInput" class="file-input" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.docx,.ppt,.pptx,.xlsx,.xls,.csv,.tsv,.md,.markdown,.txt" aria-label="选择聊天附件" @change="filesChanged" />
 			<ChatAttachmentStrip v-if="!hideSubmittedDraft" :items="attachmentCards" removable :disabled="disabled" @remove="attachments.remove(conversationId, $event)" @retry="attachments.retry(conversationId, $event)" />
-			<p v-if="!hideSubmittedDraft && attachments.state.clipboard[conversationId]" class="attachment-notice muted">正在粘贴文件…</p>
+			<p v-if="!hideSubmittedDraft && nativeAttachmentSource" class="attachment-notice muted" role="status">{{ nativeAttachmentSource === 'picker' ? '正在添加文件…' : '正在粘贴文件…' }}</p>
 			<div v-if="!hideSubmittedDraft && otherReferences.length" class="references">
 				<el-tag v-for="item in otherReferences" :key="`${item.kind}:${item.id}`" type="primary" :closable="!busy" @close="remove(item)">{{ item.kind === 'knowledge' ? '知识库' : '记忆与图谱' }} · {{ item.name }}</el-tag>
 			</div>

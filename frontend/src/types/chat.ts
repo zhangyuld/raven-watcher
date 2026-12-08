@@ -22,8 +22,8 @@ export interface ChatDraft { text: string; references: CapabilityReference[]; re
 export interface ChatAttachment { id: string; name: string; size: number; mime: string; kind: 'image' | 'document'; chars: number }
 /** A transient attachment card; File objects stay outside persisted state. */
 export interface AttachmentCard extends ChatAttachment { status?: 'uploading' | 'failed' | 'loading'; error?: string }
-/** Result of importing one file explicitly pasted from the native file manager. */
-export interface ClipboardAttachment { name: string; attachment?: ChatAttachment; error?: string }
+/** Result of importing one explicitly selected or pasted native attachment. */
+export interface NativeAttachmentResult { name: string; attachment?: ChatAttachment; error?: string }
 /** Only draft contents persist; loading and failure feedback remain process-local. */
 export interface ChatDraftState { entries: Record<string, ChatDraft>; ready: boolean; error: string }
 /** Observed website metadata stored separately from the assistant answer. */

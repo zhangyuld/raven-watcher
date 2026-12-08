@@ -3,9 +3,9 @@
 入参（stdin JSON）：{"path": "...", "args": [...], "timeout": 55}
 出参（stdout JSON）：{"ok": bool, "exit_code": int, "stdout": str, "stderr": str}
 
-安全限制：目标脚本运行在 raven_guard 的写入围栏里——任何位置可读；
-写入/删除只允许 渡鸦工作目录 与系统临时目录；
-本机聊天任务内的子进程逐次等待用户审批。其他调用不授予子进程权限。
+安全限制：聊天任务的目标脚本通过 raven_guard 限制文件读取和枚举范围；
+聊天任务的写入和删除限制为后端指定的工作区。
+聊天任务启动的子进程通过后端校验工作目录和显式目录参数。
 审计钩子不是完整沙箱，仅运行可信脚本。
 """
 from raven_runtime import cli, result_entry, workspace
@@ -27,9 +27,10 @@ BOOTSTRAP = (
     "from pathlib import Path\n"
     "import raven_guard, raven_command\n"
     "sys.argv = sys.argv[1:]\n"
+    "raven_guard.install_scoped_read_guard(sys.argv[0])\n"
     "approve = raven_command.install_command_approval(Path(sys.argv[0]))\n"
     "raven_guard.install_skill_write_guard()\n"
-    "raven_guard.install(approve_command=approve)\n"
+    "raven_guard.install(approve_command=approve, track_output=raven_command.track_output)\n"
     "runpy.run_path(sys.argv[0], run_name='__main__')\n"
 )
 

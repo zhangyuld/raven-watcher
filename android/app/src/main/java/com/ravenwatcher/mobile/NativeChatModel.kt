@@ -934,10 +934,12 @@ internal class NativeChatModel(app: Application) : AndroidViewModel(app) {
         refreshList()
     }
 
-    fun deleteConversation(id: String) = perform {
-        it.deleteConversation(id)
+    /** Remove a conversation, optionally including the files previewed by the user. */
+    fun deleteConversation(id: String, cleanupToken: String? = null) = perform {
+        val skipped = it.deleteConversation(id, cleanupToken)
         invalidateConversation(id)
         refreshList()
+        if (skipped) throw IOException("对话已删除，部分生成文件因发生变化或无法访问而保留。")
     }
 
     /** Drop local state after the host confirms deletion, including from the archives page. */

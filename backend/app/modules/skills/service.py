@@ -68,20 +68,24 @@ class SkillRegistry:
                 "工作区或仓库路径按脚本要求通过 args 传入。\n"
                 f"{item['body']}")
 
-    def load(self, ids: list[str], *, directories: dict[str, Path] | None = None) -> str:
+    def load(self, ids: list[str], *, directories: dict[str, Path] | None = None, skip_unavailable: bool = False) -> str:
         """Load only explicitly selected enabled skills within a context budget."""
         entries = self.discover()
         bodies: list[str] = []
+        selected: dict[str, Path] = {}
         for skill_id in dict.fromkeys(ids):
             item = entries.get(skill_id)
             if not item or not item["enabled"]:
+                if skip_unavailable:
+                    continue
                 raise ValueError(f"技能不可用：{skill_id}")
             bodies.append(self._format(item))
+            selected[skill_id] = item["directory"]
         result = "\n\n".join(bodies)
         if len(result) > SKILL_BUDGET:
             raise ValueError("选中的技能内容过长，请减少技能数量")
         if directories is not None:
-            directories.update({skill_id: entries[skill_id]["directory"] for skill_id in ids})
+            directories.update(selected)
         return result
 
 

@@ -5,6 +5,7 @@ plugins {
 }
 
 def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+def configuredVersionCode = providers.gradleProperty('ravenVersionCode').map { Integer.parseInt(it) }
 
 android {
     namespace 'com.ravenwatcher.mobile'
@@ -14,7 +15,7 @@ android {
         applicationId 'com.ravenwatcher.mobile'
         minSdk 24
         targetSdk 35
-        versionCode 11
+        versionCode = configuredVersionCode.getOrElse(12)
         versionName appVersion
     }
     compileOptions {

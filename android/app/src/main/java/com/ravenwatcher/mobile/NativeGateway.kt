@@ -398,7 +398,19 @@ internal class NativeGateway(connection: MobileConnection) {
                 }.filter { it.text.isNotBlank() })
         }
 
-    suspend fun deleteConversation(id: String) { read("/api/conversations/${id.segment()}", "DELETE") }
+    /** Load the generated filenames eligible for optional conversation cleanup. */
+    suspend fun conversationWorkspaceFiles(id: String): Pair<String, List<String>> {
+        val data = read("/api/conversations/${id.segment()}/workspace-files") as JSONObject
+        val files = data.getJSONArray("files")
+        return data.getString("token") to List(files.length(), files::getString)
+    }
+
+    /** Delete the conversation and the confirmed file set, when selected. */
+    suspend fun deleteConversation(id: String, cleanupToken: String? = null): Boolean {
+        val query = cleanupToken?.let { "?cleanup_token=${it.segment()}" }.orEmpty()
+        val result = read("/api/conversations/${id.segment()}$query", "DELETE") as JSONObject
+        return result.optBoolean("workspace_cleanup_skipped")
+    }
 
     suspend fun activeRun(id: String): MobileRun? =
         (read("/api/conversations/${id.segment()}/active-run") as? JSONObject)?.let(::run)

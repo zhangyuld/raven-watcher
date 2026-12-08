@@ -126,18 +126,21 @@ internal fun NativeArchives(api: NativeGateway, model: NativeChatModel, close: (
     }
     pending?.let { (row, action) ->
         val deleting = action == ArchiveAction.Delete
-        ConfirmSetting(if (deleting) "删除归档会话？" else "取消归档？",
-            if (deleting) "将删除「${row.title}」及它的消息。" else "「${row.title}」将回到对话列表。",
-            { pending = null }) {
+        /** Complete the confirmed archive action and refresh the list. */
+        fun complete(cleanupToken: String?) {
             pending = null
             state = state.copy(busy = true, error = "")
             scope.launch {
                 try {
-                    if (deleting) api.deleteConversation(row.id) else api.editConversation(row.id, "archive", false)
+                    val skipped = if (deleting) api.deleteConversation(row.id, cleanupToken) else {
+                        api.editConversation(row.id, "archive", false)
+                        false
+                    }
                     if (model.ui.value.currentId == row.id) {
                         if (deleting) model.invalidateConversation(row.id) else model.select(row.id, row.copy(archived = false))
                     } else if (deleting) model.invalidateConversation(row.id)
-                    state = state.copy(rows = state.rows.filterNot { it.id == row.id }, busy = false)
+                    state = state.copy(rows = state.rows.filterNot { it.id == row.id }, busy = false,
+                        error = if (skipped) "对话已删除，部分生成文件因发生变化或无法访问而保留。" else "")
                     model.refreshList()
                 } catch (failure: Exception) {
                     if (failure is CancellationException) throw failure
@@ -145,6 +148,9 @@ internal fun NativeArchives(api: NativeGateway, model: NativeChatModel, close: (
                 }
             }
         }
+        if (deleting) ConfirmConversationDeletion(row.id, "删除归档会话？", "将删除「${row.title}」及它的消息。",
+            api, { pending = null }, ::complete)
+        else ConfirmSetting("取消归档？", "「${row.title}」将回到对话列表。", { pending = null }) { complete(null) }
     }
 }
 

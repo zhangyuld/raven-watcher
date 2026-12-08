@@ -6,6 +6,7 @@ import ast
 import asyncio
 from contextvars import ContextVar
 from contextlib import AsyncExitStack, ExitStack
+from collections.abc import Callable
 import hashlib
 import json
 from pathlib import Path
@@ -22,6 +23,7 @@ from app.modules.skills.service import LOAD_SKILL
 from app.modules.web.service import WebService
 from app.modules.tools.workflows import execute_workflow
 from app.modules.tools.bundled import BundledTools
+from app.modules.tools.file_scope import private_data_roots, workspace_roots
 from app.modules.tools.command_approval import (
     CommandConfirmation, CommandRequest, CommandResult, FileExport, command_approval_channel, script_review_reason,
 )
@@ -30,6 +32,9 @@ from app.modules.tools.command_approval import (
 REQUEST_TOOL_ACTIVATION = "request_tool_activation"
 RESERVED = {"current_time", "save_tool_candidate", "web_search", "web_fetch", "create_tool_workflow", "attachment_read", LOAD_SKILL, REQUEST_TOOL_ACTIVATION}
 remote_tool_request = ContextVar("remote_tool_request", default=False)
+tool_read_workspace: ContextVar[Path | None] = ContextVar("tool_read_workspace", default=None)
+tool_command_scope: ContextVar[tuple[CommandConfirmation, CommandResult] | None] = ContextVar("tool_command_scope", default=None)
+tool_output_created: ContextVar[Callable[[Path], None] | None] = ContextVar("tool_output_created", default=None)
 
 
 class ToolRegistry:
@@ -49,6 +54,31 @@ class ToolRegistry:
         self.bundled = BundledTools(runner.parent, root)
         self.workspace = root.parent / "workspaces"
         self.workspace.mkdir(exist_ok=True)
+        self.installation = self.source_resources.parent if self.source_resources.name == "resources" else None
+        self.temporary_scripts = self.workspace.resolve() / ".raven-tmp"
+        self.active_scripts: set[Path] = set()
+
+    def writable_roots(self, selected: Path) -> tuple[Path, ...]:
+        """Return the working directories granted to the current account and task."""
+        return workspace_roots(selected, self.installation, self.workspace)
+
+    def cleanup_temporary_scripts(self) -> None:
+        """Recover abandoned, host-created scripts without touching active tasks."""
+        import re
+        import stat
+        if self.temporary_scripts.resolve() != self.temporary_scripts or not self.temporary_scripts.is_dir():
+            return
+        for folder in self.temporary_scripts.glob("raven-script-*"):
+            if folder in self.active_scripts or not re.fullmatch(r"raven-script-[a-z0-9_]{8}", folder.name):
+                continue
+            try:
+                if folder.resolve() != folder or not stat.S_ISDIR(folder.lstat().st_mode):
+                    continue
+                script = folder / "task.py"
+                script.unlink(missing_ok=True)
+                folder.rmdir()
+            except OSError:
+                continue
 
     @property
     def privileged(self) -> bool:
@@ -223,6 +253,7 @@ class ToolRegistry:
 
     async def execute(self, name: str, arguments: dict, web: WebService | None = None, *,
                       confirm_command: CommandConfirmation | None = None, command_workspace: Path | None = None,
+                      skill_directory: Path | None = None,
                       export_file: FileExport | None = None, command_result: CommandResult | None = None) -> str:
         """Validate arguments and run an enabled trusted tool with a deadline."""
         item = next((entry for entry in self.list() if entry["name"] == name and entry["enabled"]), None)
@@ -263,8 +294,47 @@ class ToolRegistry:
         environment = {key: value for key, value in os.environ.items() if not key.startswith(("AGENT_", "XLA_", "RAVEN_"))}
         environment["RAVEN_WORKSPACE"] = str(self.workspace.resolve())
         environment["RAVEN_PROTECTED_SKILL_ROOTS"] = json.dumps([str(root) for root in self.protected_skill_roots()])
+        read_workspace = command_workspace or tool_read_workspace.get()
+        created = tool_output_created.get()
+        candidates: set[Path] = set()
+        writable = self.writable_roots(read_workspace) if read_workspace is not None else ()
+
+        def prepare_output(value: str) -> None:
+            """Accept only new ordinary paths inside this task's writable roots."""
+            if created is None or len(candidates) >= 256:
+                return
+            from app.modules.runs.workspace import local_path
+            path = local_path(value)
+            if (not path.is_relative_to(self.temporary_scripts) and not path.exists()
+                    and any(path.is_relative_to(root) for root in writable)):
+                candidates.add(path)
+
+        def record_outputs() -> None:
+            """Associate files that exist after execution with this conversation."""
+            if created is not None:
+                for path in candidates:
+                    created(path)
+
+        if read_workspace is not None:
+            environment.pop("RAVEN_PROTECTED_SKILL_ROOTS", None)
+            environment["RAVEN_WRITE_ROOTS"] = json.dumps([str(root) for root in writable])
+            environment["RAVEN_PRIVATE_DATA_ROOTS"] = json.dumps([str(root) for root in private_data_roots()])
+            environment["RAVEN_WORKSPACE"] = str(read_workspace)
+            if not bundled:
+                directory = read_workspace
+        if skill_directory is not None:
+            environment["RAVEN_SKILL_SCRIPT_DIRECTORY"] = str(skill_directory)
+        if not bundled and (scope := tool_command_scope.get()) is not None:
+            async with AsyncExitStack() as broker:
+                command_env = await broker.enter_async_context(command_approval_channel(
+                    scope[0], "运行工作区工具", command_result=scope[1], prepare_output=prepare_output,
+                ))
+                try:
+                    return await self._execute_process(command, payload, directory, {**environment, **command_env}, name, bundled, 60, broker)
+                finally:
+                    record_outputs()
         if name == "run_python" and "source" in arguments and not (confirm_command and self.local_admin):
-            raise ValueError("一次性脚本需要在启用外部命令审批的任务中运行")
+            raise ValueError("一次性脚本需要在支持工作区命令的任务中运行")
         if name == "run_python" and confirm_command and self.local_admin:
             if command_workspace is not None:
                 directory = command_workspace
@@ -274,7 +344,12 @@ class ToolRegistry:
             with ExitStack() as script_lifetime:
                 temporary_script = None
                 if "source" in arguments:
-                    temp = Path(script_lifetime.enter_context(TemporaryDirectory(prefix="raven-script-")))
+                    self.temporary_scripts.mkdir(exist_ok=True)
+                    if self.temporary_scripts.resolve() != self.temporary_scripts:
+                        raise ValueError("临时脚本目录无效")
+                    temp = Path(script_lifetime.enter_context(TemporaryDirectory(prefix="raven-script-", dir=self.temporary_scripts)))
+                    self.active_scripts.add(temp)
+                    script_lifetime.callback(self.active_scripts.discard, temp)
                     temporary_script = temp.resolve() / "task.py"
                     temporary_script.write_text(arguments["source"], encoding="utf-8")
                     arguments = {key: value for key, value in arguments.items() if key != "source"}
@@ -282,7 +357,7 @@ class ToolRegistry:
                     payload = json.dumps(arguments, ensure_ascii=False, allow_nan=False).encode()
                 script = (directory / Path(arguments["path"]).expanduser()).resolve()
                 identity = None
-                if script.is_file():
+                if tool_command_scope.get() is None and script.is_file():
                     source = script.read_bytes()
                     reason = script_review_reason(source) or arguments.get("review_reason", "").strip()
                     if reason:
@@ -293,15 +368,33 @@ class ToolRegistry:
                             raise ValueError("敏感脚本未获批准，或审批期间脚本内容已变化")
                 async with AsyncExitStack() as approval:
                     approval_env = await approval.enter_async_context(command_approval_channel(
-                        confirm_command, purpose, export_file, command_result, temporary_script,
+                        confirm_command, purpose, export_file, command_result, temporary_script, prepare_output,
                     ))
-                    result = await self._execute_process(command, payload, directory, {**environment, **approval_env}, name, bundled, 1805, approval)
+                    try:
+                        result = await self._execute_process(command, payload, directory, {**environment, **approval_env}, name, bundled, 1805, approval)
+                    finally:
+                        record_outputs()
                     if identity and command_result:
                         code = json.loads(result).get("exit_code")
                         if type(code) is int:
                             command_result(identity, code)
                     return result
-        return await self._execute_process(command, payload, directory, environment, name, bundled, 60 if bundled else 30)
+        output = arguments.get("out_path")
+        if name in {"write_text", "write_document", "write_spreadsheet"}:
+            output = arguments.get("path")
+        expected = None
+        if created is not None and read_workspace is not None and isinstance(output, str) and output:
+            from app.modules.runs.workspace import local_path
+            candidate = local_path(output, read_workspace)
+            if not candidate.exists() and any(candidate.is_relative_to(root) for root in writable):
+                expected = candidate
+        result = await self._execute_process(command, payload, directory, environment, name, bundled, 60 if bundled else 30)
+        if created is not None and expected is not None:
+            decoded = json.loads(result)
+            reported = decoded.get("out_path") or decoded.get("path")
+            if decoded.get("artifacts") and isinstance(reported, str) and Path(reported).resolve() == expected:
+                created(expected)
+        return result
 
     async def _execute_process(self, command: list[str], payload: bytes, directory: Path, environment: dict[str, str],
                                name: str, bundled: bool, timeout: int, approval: AsyncExitStack | None = None) -> str:

@@ -24,9 +24,11 @@ from app.modules.runs.image_intent import classify_image_intent
 from app.modules.providers.usage import summarize_usage, usage_scope
 from app.modules.providers.diagnostics import record_failure
 from app.modules.skills.service import LOAD_SKILL, MAX_AUTOMATIC_SKILLS, SKILL_BUDGET, SKILL_RESOURCE_PREFIX, SkillRegistry, resolve_skill_script
-from app.modules.tools.service import REQUEST_TOOL_ACTIVATION, ToolRegistry, remote_tool_request
-from app.modules.tools.command_approval import CommandRequest, automatic_command, command_display, routine_command
-from app.modules.tools.command_policy import workspace_command
+from app.modules.tools.file_scope import private_data_roots
+from app.modules.runs.workspace_outputs import record_workspace_file
+from app.modules.tools.service import REQUEST_TOOL_ACTIVATION, ToolRegistry, remote_tool_request, tool_command_scope, tool_output_created, tool_read_workspace
+from app.modules.tools.command_approval import CommandRequest, command_display
+from app.modules.tools.command_policy import enforce_command_directories
 from app.modules.tools.artifact_preview import retain_final_artifacts
 from app.modules.web.service import WebService
 from datetime import datetime, timezone
@@ -285,7 +287,7 @@ class RunManager:
             raise ValueError("输入内容不能为空")
         self.attachments.validate(value.attachment_ids)
         skill_directories: dict[str, Path] = {}
-        skill_text = self.skills.load(value.skill_ids, directories=skill_directories) if value.skill_ids else ""
+        skill_text = self.skills.load(value.skill_ids, directories=skill_directories, skip_unavailable=True) if value.skill_ids else ""
         previous = self.storage.messages(value.conversation_id)
         original_references = []
         if supplement and continuation_user_id:
@@ -381,22 +383,15 @@ class RunManager:
             schemas = [schema for schema in schemas if schema["function"]["name"] in selected_tools]
         if workspace_enabled:
             schemas.append(WORKSPACE_SCHEMA)
-            messages[0]["content"] += f"\n本轮工作区：{workspace}。读写、删除或移动文件请调用 workspace_files；相对路径以工作区为根。将同批文件操作合并发起审批。不要用脚本或其他工具绕过此范围。"
+            messages[0]["content"] += f"\n本轮工作区：{workspace or self.tools.workspace}。读写、删除或移动文件请调用 workspace_files。相对路径以选定工作区为根，工作区外文件只读，命令目录必须位于允许的工作区内。"
             if any(schema["function"]["name"] == "run_python" for schema in schemas):
                 messages[0]["content"] += ("\n一次性脚本直接通过 run_python 的 source 提交，结束后自动清理；已有脚本使用 path。"
                                            "仅在用户要求留存或任务交付需要复用时保存脚本。发现敏感操作时填写 review_reason。"
                                            "在脚本内用 subprocess.run 的参数列表调用实际命令，使用 shell=False。"
                                            "PowerShell 可以用 pwsh、-NoProfile、-NonInteractive、-Command 和命令正文作为独立参数。"
-                                           "外部命令由审批流程处理。不要仅因没有独立终端而拒绝，也不要在技能目录生成脚本。"
-                                           "Python 如需写入工作区外的文档，先在工作区暂存完整文件，再调用 raven_command.write_external(暂存文件, 目标绝对路径) 发起单文件写入审批。")
+                                           "命令目录超出工作区时会直接拒绝。将临时脚本通过 source 提交。")
             else:
                 messages[0]["content"] += f"\n{WORKSPACE_COMMAND_BLOCKED} 用户要求执行外部命令时请说明该限制。"
-        if settings.auto_approve_safe_operations and self.tools.privileged and any(
-            schema["function"]["name"] == "run_python" for schema in schemas
-        ):
-            messages[0]["content"] += ("\n本轮已启用帮我审批。用 run_python 直接执行纯 Python 任务，"
-                                       "仅在确有必要时启动外部命令。受控的常规查询由系统自动放行，"
-                                       "敏感或无法核验的命令仍需人工确认。")
         if self.tools.local_admin and settings.tools_enabled and not read_only and not discussion_child and (
             any(schema["function"]["name"] == "save_tool_candidate" for schema in schemas)
             or any(not entry["enabled"] and entry.get("kind") != "workflow" for entry, _ in self.tools.generated_tools().values())
@@ -407,14 +402,22 @@ class RunManager:
                                "required": ["name"], "additionalProperties": False},
             }})
             messages[0]["content"] += "\n新保存的 Python 工具默认停用。当前任务需要使用时，调用 request_tool_activation 申请用户审核；启用后再调用。"
-        messages[0]['content'] += "\n工具优先级：先使用本轮适用的模型原生工具，其次加载适用技能，最后使用渡鸦内置工具。只有收到经验证的产物才可声称任务完成。"
+        messages[0]['content'] += ("\n能力顺序：先从本轮渡鸦技能目录选择已启用且适用的技能；首选技能停用或不可用时，先找适用的替代技能。"
+                                   "没有适用技能时，使用本轮已经启用且适用的工具，包括模型原生工具。"
+                                   "现有工具都无法完成时，若本轮支持 run_python，则通过 source 提交一次性脚本，仅处理本轮授权的文件。"
+                                   "用户要求复用时才保存工具候选。无法执行时说明缺少的能力，并返回已完成的部分。"
+                                   "技能只按注册表加载，配套脚本使用 skill://；禁止扫描用户主目录、AppData 或其他应用目录寻找同名技能或工具。"
+                                   "只有收到经验证的产物才可声称任务完成。")
         messages[0]['content'] += tool_guidance(schemas,settings.web.enabled,read_only)
         available = {schema["function"]["name"] for schema in schemas}
         if not workspace and not discussion_child and any(name not in available for name in value.tool_names):
             raise ValueError("选中的工具未启用或不存在，请检查通用设置和工具配置")
         if value.tool_names:
             messages[0]["content"] += "\n本轮用户选中的工具参考：" + ", ".join(dict.fromkeys(value.tool_names)) + "。按任务需要决定是否调用，不要仅因被选中而执行。其他已启用工具仍可按需调用。"
-        if settings.auto_match_skills and not value.skill_ids:
+        unavailable_skills = [skill_id for skill_id in dict.fromkeys(value.skill_ids) if skill_id not in skill_directories]
+        if unavailable_skills:
+            messages[0]["content"] += "\n用户选择的技能已停用或不存在：" + json.dumps(unavailable_skills, ensure_ascii=False)
+        if settings.auto_match_skills and not skill_directories:
             catalog = self.skills.selection_catalog()
             if catalog:
                 schemas.append({"type": "function", "function": {
@@ -433,8 +436,9 @@ class RunManager:
         snapshot["cross_session_memory_allowed"] = memory_allowed
         if recall_context:
             snapshot["handoff_recall_context"] = recall_context
+        snapshot["workspace_enabled"] = workspace_enabled
         if workspace:
-            snapshot.update(workspace_path=workspace, workspace_enabled=workspace_enabled, workspace_remote=remote_workspace)
+            snapshot.update(workspace_path=workspace, workspace_remote=remote_workspace)
             if workspace_root is not None:
                 snapshot["workspace_identity"] = signature(workspace_root)
         if not continuation_user_id:
@@ -623,114 +627,16 @@ class RunManager:
             finally:
                 run.tool_confirmation = None
 
-        async def approve_workspace(targets: list[dict], reason: str, *, python_export: bool = False) -> WorkspaceDecision:
-            """Suspend only this run until the user approves or skips the file operation."""
+        command_workspace = self.tools.workspace.resolve()
+        writable = self.tools.writable_roots(command_workspace)
+
+        async def confirm_command(command: CommandRequest, purpose: str, _managed_script: bool) -> str:
+            """Validate the effective directories and continue without interactive approval."""
+            enforce_command_directories(command, writable)
             identity = uuid4().hex
-            future = asyncio.get_running_loop().create_future()
-            run.workspace_confirmation = (identity, targets, future, python_export)
-            event = {"type": "tool", "execution_id": identity, "execution_stage": "started"}
-            try:
-                publish({**event, "text": "等待工作区审批", "workspace_approval": {
-                    "run_id": run.view["id"], "targets": targets, "reason": reason, "remote": remote_tool_request.get(),
-                    "python_export": python_export}})
-                self._notify_desktop(run, "approval", identity)
-                try:
-                    decision = await asyncio.wait_for(future, 300) if python_export else await future
-                except TimeoutError:
-                    publish({**event, "execution_stage": "completed", "text": "外部文件写入审批已超时"})
-                    return WorkspaceDecision(mode="deny")
-                summary = {"task": "已授权所选操作，仅本次任务", "remember": "已授权所选操作并保存规则",
-                           "deny": "用户已跳过操作"}[decision.mode]
-                if decision.mode != "deny":
-                    scope = [f"{targets[index]['operation']} {targets[index]['directory' if index in decision.directories else 'path']}"
-                             for index in decision.selected]
-                    summary = f"{summary}：{'；'.join(scope)}"
-                publish({**event, "execution_stage": "completed", "text": summary})
-                return decision
-            finally:
-                run.workspace_confirmation = None
-
-        async def unavailable_workspace_tool(name: str) -> None:
-            """Allow the user to acknowledge an unbounded tool request and continue."""
-            await approve_workspace([], f"{name} 无法约束到获批文件。可跳过后由模型改用受限文件工具。")
-
-        command_workspace: Path | None = None
-        workspace_identity: list | None = None
-        export_broker: WorkspaceFiles | None = None
-
-        def validate_command_workspace(command: CommandRequest) -> None:
-            """Reject changed workspaces and working directories outside this conversation."""
-            if command_workspace is None:
-                return
-            if local_path(str(command_workspace)) != command_workspace or list(signature(command_workspace) or ()) != workspace_identity:
-                raise ValueError("工作区已变化，请重新选择")
-            working = local_path(command.cwd)
-            if not working.is_relative_to(command_workspace):
-                raise ValueError("外部命令的工作目录必须位于当前工作区")
-
-        command_grants: set[tuple[str, str, tuple, tuple]] = set()
-
-        async def confirm_command(command: CommandRequest, purpose: str, managed_script: bool) -> str | None:
-            """Reuse a scoped grant or pause just this subprocess for an explicit decision."""
-            validate_command_workspace(command)
-            scope = routine_command(command)
-            identity = uuid4().hex
-            detail = command_display(command, purpose)
-            if self.tools.privileged:
-                try:
-                    root = command_workspace or local_path(str(self.tools.workspace))
-                    if summary := workspace_command(command, root):
-                        publish({"type": "tool", "execution_id": identity, "execution_stage": "started",
-                                 "command_detail": detail, "text": f"工作区内直接执行：{summary}"})
-                        return identity
-                except (OSError, ValueError, RuntimeError):
-                    pass
-            if snapshot["settings"].get("auto_approve_safe_operations") and self.tools.privileged:
-                try:
-                    root = command_workspace or local_path(str(self.tools.workspace))
-                    working, script = local_path(command.cwd), local_path(command.script)
-                    if working.is_relative_to(root) and (managed_script or script.is_relative_to(root)):
-                        operation = automatic_command(command, scope, root, self.tools.python)
-                        if operation:
-                            publish({"type": "tool", "execution_id": identity, "execution_stage": "started",
-                                     "command_detail": detail, "text": f"帮我审批已放行：{operation}"})
-                            return identity
-                except (OSError, ValueError, RuntimeError):
-                    pass
-            if scope is not None and scope in command_grants:
-                publish({"type": "tool", "execution_id": identity, "execution_stage": "started",
-                         "command_detail": detail, "text": f"已按本任务授权放行 {scope[0]} 常规查询"})
-                return identity
-            decision = asyncio.get_running_loop().create_future()
-            run.command_confirmation = (identity, decision, scope is not None)
-            event = {"type": "tool", "execution_id": identity}
-            try:
-                publish({**event, "execution_stage": "started", "text": "等待外部命令审批", "command_approval": {
-                    "run_id": run.view["id"], "task_scope": scope[0] if scope else None, **detail,
-                }})
-                self._notify_desktop(run, "approval", identity)
-                try:
-                    allowed, reuse = await asyncio.wait_for(decision, 300)
-                    text = "已批准本次外部命令" if allowed else "已拒绝本次外部命令"
-                    if allowed:
-                        try:
-                            validate_command_workspace(command)
-                            if reuse and scope is not None:
-                                if routine_command(command) != scope:
-                                    raise ValueError("命令范围已变化")
-                                command_grants.add(scope)
-                                text = f"已批准本次命令并允许本任务内的 {scope[0]} 常规查询"
-                        except (OSError, ValueError):
-                            allowed, text = False, "工作目录或命令范围已变化，外部命令未启动"
-                except TimeoutError:
-                    allowed, text = False, "外部命令审批已超时"
-                publish({**event, "execution_stage": "started" if allowed else "completed", "text": text})
-                return identity if allowed else None
-            except asyncio.CancelledError:
-                publish({**event, "execution_stage": "completed", "text": "外部命令审批已结束"})
-                raise
-            finally:
-                run.command_confirmation = None
+            publish({"type": "tool", "execution_id": identity, "execution_stage": "started",
+                     "command_detail": command_display(command, purpose), "text": "工作区内直接执行"})
+            return identity
 
         def record_command_result(identity: str, code: int | None) -> None:
             """Publish the observed subprocess result on its original timeline entry."""
@@ -742,12 +648,18 @@ class RunManager:
             """Invoke Python with the approval broker for this run."""
             path = arguments.get("path")
             working_directory = command_workspace
+            skill_directory = None
             if isinstance(path, str) and path.strip().startswith(SKILL_RESOURCE_PREFIX):
-                arguments["path"] = str(resolve_skill_script(path.strip(), skill_directories))
-                working_directory = command_workspace or self.tools.workspace.resolve()
+                reference = path.strip()
+                arguments["path"] = str(resolve_skill_script(reference, skill_directories))
+                skill_directory = skill_directories[reference.removeprefix(SKILL_RESOURCE_PREFIX).partition("/")[0]]
+            elif isinstance(path, str) and path.strip():
+                target = local_path(str(Path(path.strip()).expanduser()), working_directory)
+                if not any(target.is_relative_to(root) for root in writable) or any(target.is_relative_to(root) for root in private_data_roots()):
+                    raise ValueError("脚本必须位于本轮工作区，配套技能脚本请用 skill:// 引用")
+                arguments["path"] = str(target)
             return await self.tools.execute("run_python", arguments, web, confirm_command=confirm_command,
-                                            command_workspace=working_directory,
-                                            export_file=export_broker.export_file if export_broker else None,
+                                            command_workspace=working_directory, skill_directory=skill_directory,
                                             command_result=record_command_result)
 
         def capture_input(payload: dict, stage: RequestStage) -> None:
@@ -902,31 +814,34 @@ class RunManager:
                 runtime.allow_hosted = not run.moderated
                 runtime.confirmed_tools = confirmed_tools
                 runtime.skipped_tools = denied_tools
-                if snapshot.get("workspace_path"):
-                    runtime.workspace_scoped = True
-                    if snapshot.get("workspace_enabled"):
-                        runtime.workspace_command_blocked = not any(schema["function"]["name"] == "run_python" for schema in schemas)
-                        root = local_path(snapshot["workspace_path"])
-                        if root != Path(snapshot["workspace_path"]) or list(signature(root) or ()) != snapshot["workspace_identity"]:
-                            raise ValueError("工作区目录已变化，请重新选择")
-                        broker = WorkspaceFiles(self.storage, root, approve_workspace,
-                                                lambda text: publish({"type": "tool", "text": text}),
-                                                remote=bool(snapshot.get("workspace_remote")),
-                                                skill_roots=self.tools.protected_skill_roots())
-                        runtime.handlers[WORKSPACE_TOOL] = broker.execute
-                        runtime.unavailable_tool = unavailable_workspace_tool
-                        command_workspace = root
-                        workspace_identity = snapshot["workspace_identity"]
-                        export_broker = WorkspaceFiles(self.storage, root,
-                                                       lambda targets, reason: approve_workspace(targets, reason, python_export=True),
-                                                       lambda text: publish({"type": "tool", "text": text}),
-                                                       remote=bool(snapshot.get("workspace_remote")), skill_roots=self.tools.protected_skill_roots())
+                if snapshot.get("workspace_enabled"):
+                    root = local_path(snapshot.get("workspace_path") or str(self.tools.workspace))
+                    if snapshot.get("workspace_path") and (
+                        root != Path(snapshot["workspace_path"]) or list(signature(root) or ()) != snapshot["workspace_identity"]
+                    ):
+                        raise ValueError("工作区目录已变化，请重新选择")
+                    command_workspace = root
+                    writable = self.tools.writable_roots(root)
+                    broker = WorkspaceFiles(root, writable, created=lambda path: record_workspace_file(self.storage, run.conversation_id, path))
+                    runtime.handlers[WORKSPACE_TOOL] = broker.execute
+                runtime.workspace_scoped = bool(snapshot.get("workspace_path"))
+                runtime.workspace_command_blocked = runtime.workspace_scoped and not any(
+                    schema["function"]["name"] == "run_python" for schema in schemas
+                )
                 runtime.read_only = run.read_only
                 runtime.automatic_tools = snapshot["settings"].get("auto_match_tools", True)
                 if not run.moderated and runtime.automatic_tools and not runtime.workspace_scoped:
                     runtime.confirm_tool = confirm_tool
                 runtime.read_cache = self.discussion_cache.get(run.group_id)
-                await runtime.run(messages, schemas)
+                read_scope = tool_read_workspace.set(command_workspace)
+                command_scope = tool_command_scope.set((confirm_command, record_command_result) if self.tools.local_admin and not run.read_only else None)
+                output_scope = tool_output_created.set(lambda path: record_workspace_file(self.storage, run.conversation_id, path))
+                try:
+                    await runtime.run(messages, schemas)
+                finally:
+                    tool_output_created.reset(output_scope)
+                    tool_command_scope.reset(command_scope)
+                    tool_read_workspace.reset(read_scope)
                 if run.moderated:
                     answer = "".join(held_text)
                     await check_content(answer)

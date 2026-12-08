@@ -2,17 +2,34 @@ import { onScopeDispose, reactive } from 'vue'
 import { defineStore } from 'pinia'
 import * as api from '@/api/chat/attachments'
 import { useChatDraftsStore } from '@/stores/chatDrafts'
-import type { AttachmentCard, ChatAttachment } from '@/types/chat'
+import type { AttachmentCard, ChatAttachment, NativeAttachmentResult } from '@/types/chat'
 import { importClipboardFiles } from '@/api/desktop/shell'
 import { chatIdentity } from '@/views/chat/utils/chatIdentity'
+
+/** Native attachment source for the draft's in-progress state. */
+type NativeAttachmentSource = 'picker' | 'clipboard'
+
+/** Process-local attachment metadata, uploads and feedback keyed by draft or attachment ID. */
+interface ChatAttachmentState {
+  cache: Record<string, AttachmentCard>
+  pending: Record<string, AttachmentCard[]>
+  errors: Record<string, string>
+  nativeImport: Partial<Record<string, NativeAttachmentSource>>
+}
+
+/** Bridge operation bound to one explicit attachment action. */
+interface NativeImportOptions {
+  source: NativeAttachmentSource
+  run: (params: { limit: number }) => Promise<NativeAttachmentResult[]>
+}
 
 /** Keep pending uploads alive across routes while persisting only successful attachment IDs. */
 export const useChatAttachmentsStore = defineStore('chat-attachments', () => {
   const drafts = useChatDraftsStore()
-  const state = reactive<{ cache: Record<string, AttachmentCard>; pending: Record<string, AttachmentCard[]>; errors: Record<string, string>; clipboard: Record<string, boolean> }>({ cache: {}, pending: {}, errors: {}, clipboard: {} })
+  const state = reactive<ChatAttachmentState>({ cache: {}, pending: {}, errors: {}, nativeImport: {} })
   const noticeTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Replace a conversation's notice and restart its dismissal timer. */
-  function showNotice(id: string, text: string): void {
+  function showNotice(id: string, text: string, autoDismiss = true): void {
     clearTimeout(noticeTimers.get(id))
     noticeTimers.delete(id)
     if (!text) {
@@ -20,6 +37,7 @@ export const useChatAttachmentsStore = defineStore('chat-attachments', () => {
       return
     }
     state.errors[id] = text
+    if (!autoDismiss) return
     noticeTimers.set(id, setTimeout(() => {
       delete state.errors[id]
       noticeTimers.delete(id)
@@ -40,14 +58,14 @@ export const useChatAttachmentsStore = defineStore('chat-attachments', () => {
     return [...drafts.get(id).attachment_ids.map(identity => state.cache[identity] ?? { id: identity, name: '正在加载附件…', size: 0, mime: '', kind: 'document' as const, chars: 0, status: 'loading' as const }), ...(state.pending[id] ?? [])]
   }
   /** Block send until all chosen files are uploaded and restored successfully. */
-  function blocked(id: string): boolean { return !!state.clipboard[id] || cards(id).some(item => !!item.status) }
+  function blocked(id: string): boolean { return !!state.nativeImport[id] || cards(id).some(item => !!item.status) }
   /** Restore metadata once; explicit retry can recover a failed file lookup. */
   async function restore(identity: string): Promise<void> {
     if (loading.has(identity)) return loading.get(identity)
     if (state.cache[identity] && state.cache[identity].status !== 'failed') return
     const task = (async () => {
       try { state.cache[identity] = await api.getAttachment({ id: identity }) }
-      catch (error) { state.cache[identity] = { id: identity, name: '附件不可用', size: 0, mime: '', kind: 'document', chars: 0, status: 'failed', error: String(error) } }
+      catch (error) { state.cache[identity] = { id: identity, name: '附件不可用', size: 0, mime: '', kind: 'document', chars: 0, status: 'failed', error: error instanceof Error ? error.message : String(error) } }
       finally { loading.delete(identity) }
     })()
     loading.set(identity, task)
@@ -74,7 +92,7 @@ export const useChatAttachmentsStore = defineStore('chat-attachments', () => {
       state.pending[id] = (state.pending[id] ?? []).filter(item => item.id !== card.id)
       files.delete(card.id)
     } catch (error) {
-      if (!controller.signal.aborted) { card.status = 'failed'; card.error = String(error) }
+      if (!controller.signal.aborted) { card.status = 'failed'; card.error = error instanceof Error ? error.message : String(error) }
     } finally { controllers.delete(card.id) }
   }
   /** Validate selected files before uploading; invalid choices leave existing input intact. */
@@ -92,15 +110,15 @@ export const useChatAttachmentsStore = defineStore('chat-attachments', () => {
       void upload(id, card)
     }
   }
-  /** Import native clipboard files into the original draft, even if the route changes meanwhile. */
-  async function pasteNative(id: string): Promise<void> {
-    if (state.clipboard[id]) return
+  /** Import native files into the original draft, even if the route changes meanwhile. */
+  async function importNative(id: string, { source, run }: NativeImportOptions): Promise<void> {
+    if (state.nativeImport[id]) return
     const capacity = 10 - cards(id).length
     if (capacity <= 0) { showNotice(id, '每条消息最多10个附件'); return }
-    state.clipboard[id] = true
+    state.nativeImport[id] = source
     showNotice(id, '')
     try {
-      const results = await importClipboardFiles({ limit: capacity })
+      const results = await run({ limit: capacity })
       const failures: string[] = []
       for (const result of results) {
         if (result.attachment) {
@@ -111,10 +129,18 @@ export const useChatAttachmentsStore = defineStore('chat-attachments', () => {
           } else attach(id, result.attachment)
         } else if (result.error) failures.push(`${result.name}：${result.error}`)
       }
-      if (failures.length && !forgotten.has(id)) showNotice(id, failures.join('。'))
-    } catch (error) { showNotice(id, `粘贴文件失败：${String(error)}`) }
-    finally { state.clipboard[id] = false }
+      if (failures.length && !forgotten.has(id)) showNotice(id, failures.join('。'), source === 'clipboard')
+    } catch (error) {
+      if (!forgotten.has(id)) {
+        const reason = error instanceof Error ? error.message : String(error)
+        showNotice(id, `${source === 'picker' ? '添加' : '粘贴'}文件失败：${reason}`, source === 'clipboard')
+      }
+    } finally { delete state.nativeImport[id] }
   }
+  /** Open the Windows picker for the draft that initiated selection. */
+  function chooseNative(id: string): Promise<void> { return importNative(id, { source: 'picker', run: api.chooseChatAttachments }) }
+  /** Import files explicitly pasted from Windows Explorer. */
+  function pasteNative(id: string): Promise<void> { return importNative(id, { source: 'clipboard', run: importClipboardFiles }) }
   /** Retry a retained upload or failed persisted metadata lookup. */
   function retry(id: string, identity: string): void {
     const card = state.pending[id]?.find(item => item.id === identity)
@@ -139,5 +165,5 @@ export const useChatAttachmentsStore = defineStore('chat-attachments', () => {
     for (const card of state.pending[id] ?? []) { controllers.get(card.id)?.abort(); files.delete(card.id) }
     delete state.pending[id]; showNotice(id, '')
   }
-  return { state, cards, blocked, add, attach, restore, remove, retry, forget, pasteNative }
+  return { state, cards, blocked, add, attach, restore, remove, retry, forget, chooseNative, pasteNative }
 })

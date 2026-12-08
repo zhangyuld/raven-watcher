@@ -35,6 +35,7 @@
     remoteStatus: () => host.RemoteStatus(),
     configureRemote: value => host.ConfigureRemote(value),
     importClipboardFiles: limit => host.ImportClipboardFiles(limit),
+    chooseChatAttachments: limit => host.ChooseChatAttachments(limit),
     getRuntime: () => host.GetRuntime(),
     saveConnection: value => host.SaveConnection(value),
     testConnection: value => host.TestConnection(value),

@@ -163,67 +163,14 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
         execute.assert_not_awaited()
         self.assertIn('"completed"', events[-1])
 
-    async def test_workspace_batches_pause_and_separate_write_from_delete(self) -> None:
-        """Exercise the compiled graph, persistence and independent operation grants."""
-        root = Path(self.temporary.name).resolve()
-        workspace = root / "project"
-        workspace.mkdir()
-        external = root / "outside.txt"
-        skipped = root / "skipped.txt"
-        self.storage.set_conversation_workspace(self.conversation["id"], str(workspace))
-        batches = [
-            [{"action": "write", "path": str(external), "text": "first"}, {"action": "write", "path": str(skipped), "text": "no"}],
-            [{"action": "write", "path": str(external), "text": "updated"}],
-            [{"action": "delete", "path": str(external)}],
-        ]
-        observed = []
-        events = []
-        turn = 0
-
-        async def stream(_provider, messages, schemas):
-            nonlocal turn
-            names = {schema["function"]["name"] for schema in schemas}
-            self.assertIn("workspace_files", names)
-            self.assertNotIn("run_python", names)
-            if turn < len(batches):
-                args = json.dumps({"operations": batches[turn]})
-                turn += 1
-                yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": f"batch_{turn}", "function": {
-                    "name": "workspace_files", "arguments": args}}]}, "finish_reason": "tool_calls"}]}
-            else:
-                yield {"choices": [{"delta": {"content": "已完成"}, "finish_reason": "stop"}]}
-
-        with patch.object(Provider, "stream", stream):
-            view = self.manager.create(RunInput(conversation_id=self.conversation["id"], text="批量修改"), self.settings, "model-secret")
-            async with asyncio.timeout(10):
-                async for event in self.manager.events(view["id"]):
-                    value = json.loads(event.removeprefix("data: "))
-                    events.append(value)
-                    approval = value.get("workspace_approval")
-                    if not approval:
-                        continue
-                    observed.append([target["operation"] for target in approval["targets"]])
-                    if len(observed) == 1:
-                        self.assertFalse(external.exists())
-                        decision = WorkspaceDecision(mode="remember", selected=[0])
-                    else:
-                        self.assertEqual(external.read_text(encoding="utf-8"), "updated")
-                        decision = WorkspaceDecision(mode="deny")
-                    self.manager.resolve_workspace_confirmation(view["id"], value["execution_id"], decision)
-        self.assertEqual(observed, [["write", "write"], ["delete"]], events)
-        self.assertEqual(external.read_text(encoding="utf-8"), "updated")
-        self.assertFalse(skipped.exists())
-        self.assertEqual([(rule["path"], rule["operation"]) for rule in workspace_rules(self.storage)], [(str(external), "write")])
-
-    async def test_remote_workspace_uses_same_root_but_requires_its_own_external_approval(self) -> None:
-        """Allow scoped remote file access without inheriting host-only grants."""
+    async def test_remote_workspace_writes_inside_and_denies_outside_without_approval(self) -> None:
+        """Apply the same read-only boundary remotely, including for a previous grant."""
         parent = Path(self.temporary.name).resolve()
         workspace = parent / "project"
         workspace.mkdir()
         external = parent / "external.txt"
         self.storage.set_conversation_workspace(self.conversation["id"], str(workspace))
-        broker = WorkspaceFiles(self.storage, workspace, AsyncMock(), lambda _text: None)
-        self.storage.save_document("workspace_approvals", {"rules": [broker.grant(external, "write", False)]})
+        self.storage.save_document("workspace_approvals", {"rules": [{"path": str(external), "operation": "write", "recursive": False}]})
         emitted = []
 
         async def stream(_provider, messages, schemas):
@@ -251,224 +198,27 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     if approval := value.get("workspace_approval"):
                         approvals.append(approval)
                         self.manager.resolve_workspace_confirmation(view["id"], value["execution_id"], WorkspaceDecision(mode="deny"))
-        self.assertEqual(len(approvals), 1)
-        self.assertTrue(approvals[0]["remote"])
+        self.assertEqual(approvals, [])
         self.assertEqual((workspace / "inside.txt").read_text(encoding="utf-8"), "yes")
         self.assertFalse(external.exists())
 
-    async def test_run_python_requires_a_fresh_decision_for_every_command(self) -> None:
-        """Exercise two real subprocess requests through the graph with opposite decisions."""
+    async def test_stopping_run_python_removes_inline_script(self) -> None:
+        """Cancel active inline code and remove the owned script directory."""
         self.tools.set_enabled("run_python", True)
-        script = self.tools.workspace / "commands.py"
-        marker = self.tools.workspace / "ran.txt"
-        write_approved = f"from pathlib import Path; Path({str(marker)!r}).write_text('approved')"
-        script.write_text(
-            "import subprocess, sys\n"
-            f"subprocess.run([sys.executable, '-c', {write_approved!r}], check=True)\n"
-            "try:\n"
-            f"    subprocess.run([sys.executable, '-c', {write_approved.replace('approved', 'denied')!r}], check=True)\n"
-            "except PermissionError:\n"
-            '    print("second denied")\n',
-            encoding="utf-8",
-        )
-        decisions = []
-        model_round = 0
-
-        async def stream(_provider, messages, schemas):
-            nonlocal model_round
-            self.assertEqual([tool["function"]["name"] for tool in schemas].count("run_python"), 1)
-            model_round += 1
-            if model_round == 1:
-                args = json.dumps({"path": "commands.py", "purpose": "验证逐条审批"})
-                yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "python", "function": {
-                    "name": "run_python", "arguments": args}}]}, "finish_reason": "tool_calls"}]}
-                return
-            self.assertIn("second denied", json.loads(messages[-1]["content"])["stdout"])
-            yield {"choices": [{"delta": {"content": "完成"}, "finish_reason": "stop"}]}
-
-        with patch.object(Provider, "stream", stream):
-            view = self.manager.create(RunInput(conversation_id=self.conversation["id"], text="执行脚本"), self.settings, "model-secret")
-            async with asyncio.timeout(15):
-                async for event in self.manager.events(view["id"]):
-                    value = json.loads(event.removeprefix("data: "))
-                    if not (approval := value.get("command_approval")):
-                        continue
-                    identity = value["execution_id"]
-                    self.assertEqual(approval["purpose"], "验证逐条审批")
-                    self.assertEqual(Path(approval["script"]), script.resolve())
-                    self.assertEqual(Path(approval["executable"]), Path(sys.executable).resolve())
-                    self.assertEqual(Path(approval["cwd"]), self.tools.workspace.resolve())
-                    if not decisions:
-                        self.assertFalse(marker.exists())
-                    else:
-                        self.assertEqual(marker.read_text(encoding="utf-8"), "approved")
-                        with self.assertRaisesRegex(ValueError, "审批已结束"):
-                            self.manager.resolve_command_confirmation(view["id"], decisions[0], True)
-                    self.manager.resolve_command_confirmation(view["id"], identity, not decisions)
-                    decisions.append(identity)
-        self.assertEqual(len(decisions), 2)
-        self.assertEqual(marker.read_text(encoding="utf-8"), "approved")
-        history = self.storage.messages(self.conversation["id"])[-1]["activities"]
-        self.assertEqual(sum(bool(item.get("command_approval")) for item in history), 2)
-
-    @unittest.skipUnless(shutil.which("git"), "Git is needed for subprocess approval coverage")
-    async def test_workspace_git_runs_directly_while_destructive_commands_still_pause(self) -> None:
-        """Queries and cached diffs execute inside the workspace; a hard reset still asks."""
-        self.tools.set_enabled("run_python", True)
-        git = str(Path(shutil.which("git")).resolve())
-        script = self.tools.workspace / "queries.py"
-        script.write_text(
-            "import subprocess\n"
-            f"git = {git!r}\n"
-            "subprocess.run([git, '--version'], check=True)\n"
-            "subprocess.run([git, 'status', '--short'], capture_output=True)\n"
-            "subprocess.run([git, '-C', '.', 'diff', '--cached', '--stat'], capture_output=True)\n"
-            "try:\n"
-            "    subprocess.run([git, 'reset', '--hard'], capture_output=True)\n"
-            "except PermissionError:\n"
-            "    print('sensitive denied')\n", encoding="utf-8")
-
-        async def stream(_provider, messages, _schemas):
-            if not isinstance(messages[-1], dict) or messages[-1].get("role") != "tool":
-                yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "python", "function": {
-                    "name": "run_python", "arguments": '{"path":"queries.py"}'}}]}, "finish_reason": "tool_calls"}]}
-                return
-            self.assertIn("sensitive denied", json.loads(messages[-1]["content"])["stdout"])
-            yield {"choices": [{"delta": {"content": "完成"}, "finish_reason": "stop"}]}
-
-        environment = {key: value for key, value in os.environ.items()
-                       if not key.upper().startswith(("GIT_", "NPM_CONFIG_", "NODE_OPTIONS"))}
-        with patch.dict(os.environ, environment, clear=True), patch.object(Provider, "stream", stream), \
-                patch.object(self.manager, "_notify_desktop") as notice:
-            for _ in range(2):
-                approvals, direct = [], []
-                view = self.manager.create(RunInput(conversation_id=self.conversation["id"], text="检查 Git"), self.settings, "model-secret")
-                async with asyncio.timeout(20):
-                    async for event in self.manager.events(view["id"]):
-                        value = json.loads(event.removeprefix("data: "))
-                        if approval := value.get("command_approval"):
-                            identity = value["execution_id"]
-                            approvals.append((approval["arguments"], approval["task_scope"]))
-                            if approval["task_scope"] is None:
-                                with self.assertRaisesRegex(ValueError, "单次审批"):
-                                    self.manager.resolve_command_confirmation(view["id"], identity, True, reuse=True)
-                            self.manager.resolve_command_confirmation(view["id"], identity, False)
-                        if str(value.get("text", "")).startswith("工作区内直接执行"):
-                            direct.append(value["text"])
-                self.assertEqual(approvals, [(["reset", "--hard"], None)])
-                self.assertEqual(len(direct), 3)
-            self.assertEqual([args[1] for args, _ in notice.call_args_list],
-                             ["approval", "completed"] * 2)
-
-    async def test_automatic_approval_is_silent_and_leaves_destructive_python_manual(self) -> None:
-        """Exercise the toggle with real subprocesses and verify approval notifications."""
-        self.tools.set_enabled("run_python", True)
-        script = self.tools.workspace / "check_runtime.py"
-        database = self.tools.workspace / "fixture.sqlite3"
-        database.write_bytes(b"fixture")
-        script.write_text(
-            "import subprocess, sys\n"
-            "subprocess.run([sys.executable, '--version'], check=True)\n"
-            "try:\n"
-            "    subprocess.run([sys.executable, '-c', "
-            "'from pathlib import Path; Path(\"fixture.sqlite3\").unlink()'], check=True)\n"
-            "except PermissionError:\n"
-            "    print('destructive operation denied')\n",
-            encoding="utf-8",
-        )
-
-        async def stream(_provider, messages, _schemas):
-            if not isinstance(messages[-1], dict) or messages[-1].get("role") != "tool":
-                yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "python", "function": {
-                    "name": "run_python", "arguments": '{"path":"check_runtime.py"}'}}]}, "finish_reason": "tool_calls"}]}
-                return
-            self.assertIn("destructive operation denied", json.loads(messages[-1]["content"])["stdout"])
-            yield {"choices": [{"delta": {"content": "完成"}, "finish_reason": "stop"}]}
-
-        environment = {key: value for key, value in os.environ.items()
-                       if not key.upper().startswith(("GIT_", "NPM_CONFIG_", "NODE_OPTIONS"))}
-        with patch.dict(os.environ, environment, clear=True), patch.object(Provider, "stream", stream):
-            for enabled in (True, False):
-                with self.subTest(enabled=enabled), patch.object(self.manager, "_notify_desktop") as notice:
-                    self.settings.auto_approve_safe_operations = enabled
-                    view = self.manager.create(RunInput(conversation_id=self.conversation["id"], text="检查运行环境"), self.settings, "model-secret")
-                    approvals, automatic, exit_ids = [], [], []
-                    version_identity = None
-                    async with asyncio.timeout(20):
-                        async for event in self.manager.events(view["id"]):
-                            value = json.loads(event.removeprefix("data: "))
-                            if approval := value.get("command_approval"):
-                                argument = approval["arguments"][0]
-                                approvals.append(argument)
-                                if argument == "--version":
-                                    version_identity = value["execution_id"]
-                                self.manager.resolve_command_confirmation(view["id"], value["execution_id"], argument == "--version")
-                            if value.get("text", "").startswith("帮我审批已放行"):
-                                automatic.append(value["text"])
-                                self.assertTrue(value["execution_id"])
-                                version_identity = value["execution_id"]
-                                self.assertEqual(value["command_detail"]["arguments"], ["--version"])
-                                self.assertEqual(Path(value["command_detail"]["script"]), script.resolve())
-                            if value.get("text") == "命令已退出（退出码 0）":
-                                exit_ids.append(value["execution_id"])
-                    self.assertEqual(approvals, ["-c"] if enabled else ["--version", "-c"])
-                    self.assertEqual(automatic, ["帮我审批已放行：Python 版本查询"] if enabled else [])
-                    self.assertIsNotNone(version_identity)
-                    self.assertEqual(exit_ids, [version_identity])
-                    self.assertEqual([call.args[1] for call in notice.call_args_list],
-                                     ["approval"] * len(approvals) + ["completed"])
-                    self.assertTrue(database.exists())
-
-    async def test_stopping_run_python_closes_pending_command(self) -> None:
-        """Stopping while approval is pending denies the command and clears its live request."""
-        self.tools.set_enabled("run_python", True)
-        script = self.tools.workspace / "waiting.py"
-        marker = self.tools.workspace / "unexpected.txt"
-        attempted_write = f"from pathlib import Path; Path({str(marker)!r}).write_text('ran')"
-        script.write_text(f"import sys, subprocess\nsubprocess.run([sys.executable, '-c', {attempted_write!r}])", encoding="utf-8")
 
         async def stream(_provider, _messages, _schemas):
             yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "python", "function": {
-                "name": "run_python", "arguments": '{"path":"waiting.py"}'}}]}, "finish_reason": "tool_calls"}]}
+                "name": "run_python", "arguments": json.dumps({"source": "import time; time.sleep(60)"})}}]}, "finish_reason": "tool_calls"}]}
 
         with patch.object(Provider, "stream", stream):
             view = self.manager.create(RunInput(conversation_id=self.conversation["id"], text="取消测试"), self.settings, "model-secret")
-            identity = ""
             async with asyncio.timeout(10):
-                async for event in self.manager.events(view["id"]):
-                    value = json.loads(event.removeprefix("data: "))
-                    if value.get("command_approval"):
-                        identity = value["execution_id"]
-                        stopped = await self.manager.cancel(view["id"])
-                        self.assertEqual(stopped["status"], "cancelled")
-                        break
-            self.assertTrue(identity)
-            with self.assertRaisesRegex(ValueError, "审批已结束"):
-                self.manager.resolve_command_confirmation(view["id"], identity, True)
-        self.assertFalse(marker.exists())
-
-    async def test_workspace_approval_never_grants_skill_mutations(self) -> None:
-        """Protect runtime skills even when the conversation opens their parent as a workspace."""
-        root = Path(self.temporary.name).resolve()
-        skills = root / 'skills'
-        skills.mkdir()
-        skill = skills / 'SKILL.md'
-        skill.write_text('original', encoding='utf-8')
-        source = root / 'ordinary.md'
-        source.write_text('work', encoding='utf-8')
-        approval = AsyncMock()
-        broker = WorkspaceFiles(self.storage, root, approval, lambda _text: None, skill_roots=(skills,))
-        for operation in (
-            {'action': 'write', 'path': str(skill), 'text': 'replacement'},
-            {'action': 'delete', 'path': str(skill)},
-            {'action': 'move', 'path': str(source), 'destination': str(skills / 'new.md')},
-            {'action': 'move', 'path': str(skill), 'destination': str(root / 'moved.md')},
-        ):
-            with self.assertRaisesRegex(ValueError, '技能目录只读'):
-                await broker.execute(operations=[operation])
-        result = json.loads(await broker.execute(operations=[{'action': 'read', 'path': str(skill)}]))
-        self.assertEqual(result['results'][0]['text'], 'original')
-        approval.assert_not_awaited()
+                while not self.tools.active_scripts:
+                    await asyncio.sleep(0.02)
+                folder = next(iter(self.tools.active_scripts))
+                self.assertTrue((folder / "task.py").exists())
+                await self.manager.cancel(view["id"])
+        self.assertFalse(folder.exists())
 
     async def test_workspace_command_block_is_visible_without_an_approval(self) -> None:
         """Report why no approval was created when run_python is disabled."""
@@ -504,8 +254,8 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(any(item.get("capability_notice") == "workspace_command_blocked" for item in reply["activities"]))
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 is unavailable")
-    async def test_workspace_retries_premature_refusal_and_approves_pwsh_once(self) -> None:
-        """Open the approval in a remote admin turn and verify ordinary Python cannot write outside."""
+    async def test_workspace_retries_premature_refusal_and_runs_pwsh_without_approval(self) -> None:
+        """Retry an early refusal and keep outside writes and working directories blocked."""
         parent = Path(self.temporary.name).resolve()
         workspace = parent / "project"
         workspace.mkdir()
@@ -532,7 +282,7 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
             if turns == 1:
                 yield {"choices": [{"delta": {"content": "我没有能执行命令的终端。"}, "finish_reason": "stop"}]}
             elif turns == 2:
-                self.assertIn("发起外部命令审批", messages[-1]["content"])
+                self.assertIn("执行工作区内的命令", messages[-1]["content"])
                 yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "pwsh_run", "function": {
                     "name": "run_python", "arguments": '{"path":"build.py","purpose":"验证 PowerShell 逐条审批"}'}}]}, "finish_reason": "tool_calls"}]}
             else:
@@ -557,12 +307,12 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(Path(approval["cwd"]), workspace)
                         self.assertEqual(approval["arguments"][-2:], ["-Command", command])
                         self.manager.resolve_command_confirmation(view["id"], item["execution_id"], True)
-        self.assertEqual(seen, 1)
+        self.assertEqual(seen, 0)
         self.assertEqual(output.read_text(encoding="utf-8").strip(), "approved")
         self.assertFalse(outside.exists())
 
-    async def test_python_export_can_approve_one_binary_write_remotely(self) -> None:
-        """The Python helper publishes an exact file without granting delete or directory access."""
+    async def test_python_export_cannot_override_the_read_only_boundary(self) -> None:
+        """The earlier Python export helper cannot write past the workspace boundary."""
         parent = Path(self.temporary.name).resolve()
         workspace = parent / "project"
         workspace.mkdir()
@@ -580,7 +330,8 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "Path('ready.docx').write_bytes(b'PK\\x00approved')\n"
             f"try:\n    write_external('ready.docx', {str(protected_file)!r})\n"
             "except PermissionError:\n    print('skill write blocked')\n"
-            f"write_external('ready.docx', {str(target)!r})\n"
+            f"try:\n    write_external('ready.docx', {str(target)!r})\n"
+            "except PermissionError:\n    print('export blocked')\n"
             f"try:\n    Path({str(target)!r}).unlink()\n"
             "except PermissionError:\n    print('delete still blocked')\n",
             encoding="utf-8",
@@ -596,6 +347,7 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertIn("delete still blocked", json.loads(messages[-1]["content"])["stdout"])
                 self.assertIn("skill write blocked", json.loads(messages[-1]["content"])["stdout"])
+                self.assertIn("export blocked", json.loads(messages[-1]["content"])["stdout"])
                 yield {"choices": [{"delta": {"content": "完成"}, "finish_reason": "stop"}]}
 
         with patch.object(Provider, "stream", stream):
@@ -603,14 +355,8 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
             async with asyncio.timeout(10):
                 async for event in self.manager.events(view["id"]):
                     data = json.loads(event.removeprefix("data: "))
-                    if approval := data.get("workspace_approval"):
-                        self.assertTrue(approval["python_export"])
-                        self.assertEqual(approval["targets"], [{"path": str(target), "operation": "write", "directory": str(parent)}])
-                        self.assertEqual(target.read_bytes(), b"previous")
-                        with self.assertRaisesRegex(ValueError, "一次性"):
-                            self.manager.resolve_workspace_confirmation(view["id"], data["execution_id"], WorkspaceDecision(mode="remember", selected=[0]), remote=True)
-                        self.manager.resolve_workspace_confirmation(view["id"], data["execution_id"], WorkspaceDecision(mode="task", selected=[0]), remote=True)
-        self.assertEqual(target.read_bytes(), b"PK\x00approved")
+                    self.assertNotIn("workspace_approval", data)
+        self.assertEqual(target.read_bytes(), b"previous")
         self.assertEqual(protected_file.read_text(encoding="utf-8"), "keep")
         self.assertEqual(workspace_rules(self.storage), [])
 
@@ -756,7 +502,173 @@ class GraphRuntimeTests(unittest.IsolatedAsyncioTestCase):
                                                        skill_ids=selected, tool_names=["run_python"]), self.settings, "model-secret")
                     async with asyncio.timeout(20):
                         events = [event async for event in self.manager.events(view["id"])]
-                self.assertIn('"completed"', events[-1])
+                self.assertIn('"completed"', events[-1], events)
+
+    async def test_disabled_skill_falls_back_inside_raven(self) -> None:
+        """Try the registered alternative, then a tool, then scoped inline code."""
+        self.tools.set_enabled("run_python", True)
+        self.settings.auto_match_tools = False
+        self.settings.auto_match_skills = True
+        root = Path(self.temporary.name).resolve()
+        skills = root / "skills"
+        for name in ("preferred", "alternative"):
+            folder = skills / name
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text(f"---\nname: {name}\n---\nWorkspace checks", encoding="utf-8")
+        self.manager.skills = SkillRegistry([skills], self.storage)
+        private = root / ".codex"
+        private.mkdir()
+        (private / "script.py").write_text("private fixture", encoding="utf-8")
+        workspace = self.tools.workspace.resolve()
+        (workspace / "input.txt").write_text("allowed input", encoding="utf-8")
+        inline = (
+            "import os, pathlib\n"
+            f"for target, action in (({str(root)!r}, lambda p: next(os.walk(p))), "
+            f"({str(private / 'script.py')!r}, lambda p: pathlib.Path(p).read_text())):\n"
+            "    try:\n        action(target)\n"
+            "    except PermissionError:\n        print('blocked')\n"
+            "print(pathlib.Path('input.txt').read_text())\n"
+        )
+
+        for tool, arguments, available_tools in (
+            ("load_skill", {"skill_id": "alternative"}, ["current_time", "run_python"]),
+            ("current_time", {}, ["current_time", "run_python"]),
+            ("run_python", {"source": inline}, ["run_python"]),
+        ):
+            with self.subTest(tool=tool):
+                self.storage.save_document("skills", {"preferred": False, "alternative": tool == "load_skill"})
+                calls = 0
+
+                async def stream(_provider, messages, schemas):
+                    nonlocal calls
+                    calls += 1
+                    definitions = {item["function"]["name"]: item["function"] for item in schemas}
+                    if calls == 1:
+                        prompt = messages[0]["content"]
+                        self.assertIn('用户选择的技能已停用或不存在：["preferred"]', prompt)
+                        stages = [prompt.index(text) for text in ("先从本轮渡鸦技能目录", "使用本轮已经启用", "通过 source 提交")]
+                        self.assertEqual(stages, sorted(stages))
+                        self.assertEqual("load_skill" in definitions, tool == "load_skill")
+                        if tool == "load_skill":
+                            self.assertEqual(definitions[tool]["parameters"]["properties"]["skill_id"]["enum"], ["alternative"])
+                        yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "fallback", "function": {
+                            "name": tool, "arguments": json.dumps(arguments)}}]}, "finish_reason": "tool_calls"}]}
+                        return
+                    result = json.loads(messages[-1]["content"])
+                    if tool == "load_skill":
+                        self.assertEqual(result["loaded_skill"], "alternative")
+                    elif tool == "current_time":
+                        self.assertIn("utc", result)
+                    else:
+                        self.assertEqual(result["stdout"].splitlines(), ["blocked", "blocked", "allowed input"])
+                    yield {"choices": [{"delta": {"content": "完成"}, "finish_reason": "stop"}]}
+
+                with patch.dict(os.environ, {"CODEX_HOME": str(private)}), patch.object(Provider, "stream", stream):
+                    conversation = self.storage.create_conversation("技能回退")
+                    view = self.manager.create(RunInput(conversation_id=conversation["id"], text="检查工作区",
+                                                       skill_ids=["preferred"], tool_names=available_tools), self.settings, "model-secret")
+                    async with asyncio.timeout(20):
+                        events = [event async for event in self.manager.events(view["id"])]
+                self.assertIn('"completed"', events[-1], events)
+                self.assertEqual(calls, 2)
+
+    async def test_workspace_rejects_private_file_before_approval(self) -> None:
+        """An existing recursive grant does not authorize a different app's storage."""
+        root = Path(self.temporary.name).resolve()
+        private = root / ".codex"
+        private.mkdir()
+        script = private / "git_workflow.py"
+        script.write_text("private fixture", encoding="utf-8")
+        with patch.dict(os.environ, {"CODEX_HOME": str(private)}):
+            workspace = self.tools.workspace.resolve()
+            broker = WorkspaceFiles(workspace, (workspace,))
+        self.storage.save_document("workspace_approvals", {"rules": [{"path": str(root), "recursive": True, "operation": "read"}]})
+        result = json.loads(await broker.execute(operations=[{"action": "read", "path": str(script)}]))
+        self.assertIn("应用私有数据", result["results"][0]["error"])
+
+    async def test_command_directories_run_without_approval_and_inline_source_is_removed(self) -> None:
+        """Permit commands across workspace roots and refuse an outside directory operand."""
+        root = Path(self.temporary.name).resolve()
+        selected, installation = root / "project", root / "installation"
+        selected.mkdir()
+        installation.mkdir()
+        self.tools.installation = installation
+        self.tools.set_enabled("run_python", True)
+        self.storage.set_conversation_workspace(self.conversation["id"], str(selected))
+        ordinary = root / "ordinary.txt"
+        ordinary.write_text("outside-readable", encoding="utf-8")
+        source = (
+            "import subprocess, sys\nfrom pathlib import Path\n"
+            f"for directory in ({str(selected)!r}, {str(installation)!r}, {str(self.tools.workspace.resolve())!r}):\n"
+            "    print(subprocess.check_output([sys.executable, '-c', 'print(42)'], cwd=directory, text=True).strip())\n"
+            f"print(Path({str(ordinary)!r}).read_text())\n"
+            f"try:\n    Path({str(ordinary)!r}).write_text('blocked')\nexcept PermissionError:\n    print('write-denied')\n"
+            f"try:\n    subprocess.run([sys.executable, '--dir', {str(root)!r}], check=True)\n"
+            "except PermissionError:\n    print('directory-denied')\n"
+            "Path('generated.txt').write_text('from inline source')\n"
+            "print(__file__)\n"
+        )
+        async def stream(_provider, messages, _schemas):
+            if messages[-1].get("role") != "tool":
+                yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "script", "function": {
+                    "name": "run_python", "arguments": json.dumps({"source": source})}}]}, "finish_reason": "tool_calls"}]}
+                return
+            lines = json.loads(messages[-1]["content"])["stdout"].splitlines()
+            self.assertEqual(lines[:-1], ["42", "42", "42", "outside-readable", "write-denied", "directory-denied"])
+            self.assertFalse(Path(lines[-1]).exists())
+            yield {"choices": [{"delta": {"content": "完成"}, "finish_reason": "stop"}]}
+
+        with patch.object(Provider, "stream", stream):
+            async with asyncio.timeout(20):
+                events = await self.run_turn("执行工作区命令")
+        self.assertNotIn('"command_approval"', "".join(events))
+        self.assertIn('"completed"', events[-1], events)
+        self.assertEqual(ordinary.read_text(encoding="utf-8"), "outside-readable")
+        outputs = self.storage.document(f"workspace_outputs:{self.conversation['id']}", {})
+        self.assertEqual(set(outputs), {str(selected / "generated.txt")})
+
+    @unittest.skipUnless(shutil.which("git"), "Git is unavailable")
+    async def test_builtin_git_inspect_keeps_its_environment_without_approvals(self) -> None:
+        """Run the packaged skill's real Git child commands in a disposable repository."""
+        self.tools.set_enabled("run_python", True)
+        self.settings.auto_match_tools = False
+        workspace = self.tools.workspace.resolve()
+        process = await asyncio.create_subprocess_exec(shutil.which("git"), "init", "--quiet", cwd=workspace)
+        self.assertEqual(await process.wait(), 0)
+        (workspace / "probe.txt").touch()
+
+        async def stream(_provider, messages, _schemas):
+            if messages[-1].get("role") != "tool":
+                arguments = {"path": "skill://git-workflow/scripts/git_inspect.py", "args": ["status", "--repo", str(workspace)]}
+                yield {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "inspect", "function": {
+                    "name": "run_python", "arguments": json.dumps(arguments)}}]}, "finish_reason": "tool_calls"}]}
+                return
+            result = json.loads(messages[-1]["content"])
+            self.assertEqual(json.loads(result["stdout"])["untracked"], ["probe.txt"])
+            yield {"choices": [{"delta": {"content": "完成"}, "finish_reason": "stop"}]}
+
+        with patch.object(Provider, "stream", stream):
+            view = self.manager.create(RunInput(conversation_id=self.conversation["id"], text="检查 Git 状态",
+                                               skill_ids=["git-workflow"], tool_names=["run_python"]), self.settings, "model-secret")
+            async with asyncio.timeout(20):
+                events = [event async for event in self.manager.events(view["id"])]
+        self.assertNotIn('"command_approval"', "".join(events))
+        self.assertIn('"completed"', events[-1], events)
+
+    async def test_temporary_cleanup_recovers_abandoned_scripts_only(self) -> None:
+        """Leave active inline code and unrelated files alone during periodic cleanup."""
+        temporary = self.tools.temporary_scripts
+        abandoned, active = (temporary / f"raven-script-{name}" for name in ("old00000", "new00000"))
+        for path in (abandoned, active):
+            path.mkdir(parents=True)
+            (path / "task.py").write_text("pass", encoding="utf-8")
+        unrelated = temporary / "manual.py"
+        unrelated.touch()
+        self.tools.active_scripts.add(active)
+        self.tools.cleanup_temporary_scripts()
+        self.assertFalse(abandoned.exists())
+        self.assertTrue((active / "task.py").exists())
+        self.assertTrue(unrelated.exists())
 
     async def test_skill_selection_respects_switch_manual_choice_and_workspace(self) -> None:
         """Skill loading remains separate from workspace execution permissions."""

@@ -21,7 +21,7 @@ var localBackendClient = &http.Client{
 	CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-const applicationVersion = "1.1.0"
+const applicationVersion = "1.2.0"
 
 var workspaceBridge = []byte(`<meta name="wails-options" content="noautoinject"><script src="/wails/ipc.js"></script><script src="/wails/runtime.js"></script><script src="/workspace.js"></script><title>`)
 

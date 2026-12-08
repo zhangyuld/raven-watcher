@@ -18,6 +18,8 @@ from app.modules.knowledge.service import KnowledgeService
 from app.modules.memory.service import MemoryService
 from app.modules.providers.client import Provider
 from app.modules.runs.service import RunManager
+from app.modules.runs.workspace import WorkspaceFiles
+from app.modules.runs.workspace_outputs import record_workspace_file
 from app.modules.settings.service import SettingsService
 from app.modules.skills.service import SkillRegistry
 from app.modules.tools.service import ToolRegistry
@@ -62,6 +64,29 @@ class TurnDeletionTests(unittest.IsolatedAsyncioTestCase):
         item = repo.save(kind, payload, source=repo.source('message', source))
         repo.review(kind, item['id'], 'confirm')
         return item['id']
+
+    async def test_full_deletion_cleans_only_confirmed_unmodified_workspace_outputs(self):
+        """Delete newly created files only after the user confirms their current identities."""
+        workspace = self.manager.tools.workspace.resolve()
+        outside = workspace.parent / "outside.txt"
+        outside.write_text("read only", encoding="utf-8")
+        existing = workspace / "existing.txt"
+        existing.write_text("pre-existing", encoding="utf-8")
+        broker = WorkspaceFiles(workspace, (workspace,), created=lambda path: record_workspace_file(self.storage, self.conversation, path))
+        response = json.loads(await broker.execute(operations=[
+            {"action": "read", "path": str(outside)},
+            {"action": "write", "path": str(outside), "text": "denied"},
+            {"action": "write", "path": "created.txt", "text": "generated"},
+            {"action": "write", "path": "existing.txt", "text": "updated"},
+        ]))
+        self.assertEqual(response["results"][0]["text"], "read only")
+        self.assertIn("工作区外只读", response["results"][1]["error"])
+        token, files = self.deletion.workspace_cleanup(self.conversation)
+        self.assertEqual([path.name for path in files], ["created.txt"])
+        result = await self.deletion.remove(self.conversation, cleanup_token=token)
+        self.assertFalse(result["workspace_cleanup_skipped"])
+        self.assertFalse((workspace / "created.txt").exists())
+        self.assertEqual(existing.read_text(encoding="utf-8"), "updated")
 
     async def test_middle_turn_cleans_only_unsupported_facts_vectors_and_summaries(self):
         first = self.turn('旧记录')

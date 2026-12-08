@@ -12,6 +12,7 @@ import { useNotificationsStore } from '@/stores/notifications'
 import type { TaskNotification } from '@/types/chat'
 import WorkbenchMore from './WorkbenchMore.vue'
 import ConversationList from '@/views/chat/components/ConversationList.vue'
+import { confirmConversationDeletion } from '@/views/chat/confirmConversationDeletion'
 import TaskInbox from '@/views/chat/components/TaskInbox.vue'
 import ravenLogo from '@/assets/branding/raven.png'
 import ravenDarkLogo from '@/assets/branding/raven-dark.png'
@@ -52,11 +53,11 @@ async function create(): Promise<void> {
 async function remove(id: string): Promise<void> {
 	const title = chat.state.conversations.find((item) => item.id === id)?.title ?? '此对话'
 	try {
-		await ElMessageBox.confirm(`删除“${title}”及全部聊天记录和回复任务？删除后无法恢复，正在生成的聊天回复将停止。仅由此对话支持的记忆和图谱记录也将清理，有其他独立来源的事实会保留。`, '删除对话', { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning', customClass: 'chat-delete-confirm' })
-	} catch {
-		return
+		const token = await confirmConversationDeletion(id, `删除“${title}”及全部聊天记录和回复任务？删除后无法恢复，正在生成的聊天回复将停止。仅由此对话支持的记忆和图谱记录也将清理，有其他独立来源的事实会保留。`, '删除对话')
+		await chat.remove(id, token)
+	} catch (error) {
+		if (error !== 'cancel' && error !== 'close') chat.state.error = String(error)
 	}
-	await chat.remove(id)
 }
 /** Prefill the existing name and validate before saving the user's edit. */
 async function rename(id: string): Promise<void> {

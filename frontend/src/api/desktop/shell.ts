@@ -1,3 +1,5 @@
+import type { NativeAttachmentResult } from '@/types/chat'
+
 /** Open an explicitly clicked source through the desktop's URL validation. */
 export function openSource(url: string): Promise<void> { return window.desktop.openSource(url) }
 /** Copy explicitly selected code through the sandboxed desktop bridge. */
@@ -9,4 +11,4 @@ export function chooseWorkspace(): Promise<string> { return window.desktop.choos
 /** Maximum remaining attachment slots for one explicit clipboard paste. */
 interface ClipboardFilesParams { limit: number }
 /** Import native file-manager clipboard entries through the fixed desktop bridge. */
-export function importClipboardFiles({ limit }: ClipboardFilesParams): Promise<import('@/types/chat').ClipboardAttachment[]> { return window.desktop.importClipboardFiles(limit) }
+export function importClipboardFiles({ limit }: ClipboardFilesParams): Promise<NativeAttachmentResult[]> { return window.desktop.importClipboardFiles(limit) }

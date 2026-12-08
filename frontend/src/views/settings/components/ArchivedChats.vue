@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { confirmConversationDeletion } from '@/views/chat/confirmConversationDeletion'
 import { getMessages, listArchivedConversations, type ArchivedConversation } from '@/api/chat'
 import { useChatStore } from '@/stores/chat'
 import type { Message } from '@/types/chat'
@@ -86,19 +86,19 @@ async function remove(item: ArchivedConversation): Promise<void> {
   deleting.value = item.id
   error.value = ''
   try {
-    await ElMessageBox.confirm(
+    const token = await confirmConversationDeletion(
+      item.id,
       `永久删除「${item.title}」？聊天记录无法恢复，仅由这段对话支持的记忆和图谱记录也会清理。`,
       '删除归档聊天',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
     )
-    if (!(await chat.remove(item.id))) {
+    if (!(await chat.remove(item.id, token))) {
       error.value = chat.state.error || '请等待当前对话操作完成后重试。'
       return
     }
     items.value = items.value.filter(entry => entry.id !== item.id)
     if (selected.value?.id === item.id) close()
-  } catch {
-    // Closing or cancelling the confirmation leaves the conversation in the archive.
+  } catch (failure) {
+    if (failure !== 'cancel' && failure !== 'close') error.value = String(failure)
   } finally { deleting.value = '' }
 }
 

@@ -1,5 +1,5 @@
 import type { ConnectionProfile, CredentialStatus, ModelGroup, ModelVerification, Settings, WebSettingsInput } from '@/types/settings'
-import type { ClipboardAttachment } from '@/types/chat'
+import type { NativeAttachmentResult } from '@/types/chat'
 import type { PreviewDocument } from '@/types/documentPreview'
 import type { Account, AccountState, AccountLogin, AccountCreate, AccountUpdate, AccountLoginResult, AccountModerationInput } from './accounts'
 import type { ClientDownloadsBridge } from '@/types/clientDownloads'
@@ -34,7 +34,9 @@ export interface DesktopBridge {
   cancelSiteBackup(token: string): Promise<void>
   remoteStatus(): Promise<RemoteAccessStatus>
   configureRemote(value: RemoteAccessInput): Promise<RemoteAccessStatus>
-  importClipboardFiles(limit: number): Promise<ClipboardAttachment[]>
+  importClipboardFiles(limit: number): Promise<NativeAttachmentResult[]>
+  /** Open the Windows file picker and import its selection into the active account. */
+  chooseChatAttachments(limit: number): Promise<NativeAttachmentResult[]>
   windowAction(action: WindowAction): Promise<void>
   getWindowState(): Promise<WindowState>
   onWindowState(callback: (state: WindowState) => void): () => void

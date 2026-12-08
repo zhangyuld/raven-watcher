@@ -36,14 +36,15 @@ var (
 	clipboardGlobalUnlock = clipboardKernel32.NewProc("GlobalUnlock")
 )
 
-type ClipboardFileResult struct {
+// NativeAttachmentResult reports an imported attachment or a per-file failure.
+type NativeAttachmentResult struct {
 	Name       string          `json:"name"`
 	Attachment json.RawMessage `json:"attachment,omitempty"`
 	Error      string          `json:"error,omitempty"`
 }
 
 // ImportClipboardFiles uploads selected clipboard files to the current account.
-func (host *Host) ImportClipboardFiles(limit int) ([]ClipboardFileResult, error) {
+func (host *Host) ImportClipboardFiles(limit int) ([]NativeAttachmentResult, error) {
 	if limit < 1 || limit > 10 {
 		return nil, errors.New("附件数量无效")
 	}
@@ -55,22 +56,33 @@ func (host *Host) ImportClipboardFiles(limit int) ([]ClipboardFileResult, error)
 	if err != nil {
 		return nil, err
 	}
-	results := make([]ClipboardFileResult, 0, len(paths))
+	return host.importNativeAttachments(session, process, paths, limit)
+}
+
+// importNativeAttachments only accepts paths supplied by a native picker or the Windows clipboard.
+func (host *Host) importNativeAttachments(session *localSession, process *backendProcess, paths []string, limit int) ([]NativeAttachmentResult, error) {
+	results := make([]NativeAttachmentResult, 0, min(limit, len(paths)))
 	for _, path := range paths[:min(limit, len(paths))] {
 		current, worker, err := host.authorizedRuntime()
 		if err != nil || current.token != session.token || worker != process {
-			break
+			return nil, errors.New("账户已切换，请重新添加附件")
 		}
 		name := filepath.Base(path)
-		attachment, err := uploadClipboardFile(host.ctx, process, path)
-		result := ClipboardFileResult{Name: name, Attachment: attachment}
+		attachment, err := uploadNativeAttachment(host.ctx, process, path)
+		result := NativeAttachmentResult{Name: name, Attachment: attachment}
 		if err != nil {
 			result.Error = err.Error()
 		}
 		results = append(results, result)
 	}
-	if len(paths) > limit && len(results) == limit {
-		results = append(results, ClipboardFileResult{Name: "其余剪贴板文件", Error: fmt.Sprintf("本次最多添加%d个文件", limit)})
+	if len(results) > 0 {
+		current, worker, err := host.authorizedRuntime()
+		if err != nil || current.token != session.token || worker != process {
+			return nil, errors.New("账户已切换，请重新添加附件")
+		}
+	}
+	if len(paths) > limit {
+		results = append(results, NativeAttachmentResult{Name: "其余文件", Error: fmt.Sprintf("本次最多添加%d个文件", limit)})
 	}
 	return results, nil
 }
@@ -158,8 +170,8 @@ func decodeClipboardFiles(data []byte, dropFiles bool, limit int) ([]string, err
 	return nil, errors.New("剪贴板文件列表不完整")
 }
 
-// uploadClipboardFile streams a bounded file through the existing authenticated attachment API.
-func uploadClipboardFile(ctx context.Context, process *backendProcess, path string) (json.RawMessage, error) {
+// uploadNativeAttachment streams a bounded file through the authenticated attachment API.
+func uploadNativeAttachment(ctx context.Context, process *backendProcess, path string) (json.RawMessage, error) {
 	if !filepath.IsAbs(path) || strings.HasPrefix(path, `\\.\`) || strings.HasPrefix(path, `\\?\`) {
 		return nil, errors.New("附件路径无效")
 	}
@@ -172,8 +184,14 @@ func uploadClipboardFile(ctx context.Context, process *backendProcess, path stri
 	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
 		limit = 10 << 20
 	}
-	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > limit {
-		return nil, fmt.Errorf("附件必须是非空的普通文件，大小不能超过%d MB", limit>>20)
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("请选择普通文件")
+	}
+	if info.Size() == 0 {
+		return nil, errors.New("不能上传空文件")
+	}
+	if info.Size() > limit {
+		return nil, fmt.Errorf("附件大小不能超过%d MB", limit>>20)
 	}
 	file, err := os.Open(path)
 	if err != nil {

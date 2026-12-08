@@ -15,7 +15,11 @@ const gradleVersion = '8.11.1'
 const gradleHash = 'f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6'
 const modes = new Set(['--check', '--licenses', '--install-sdk', '--test'])
 const args = process.argv.slice(2)
-if (args.length > 1 || args.some(arg => !modes.has(arg))) throw new Error('仅支持 --check / --licenses / --install-sdk / --test，或不带参数构建 APK')
+const versionCode = Number(args[0]?.match(/^--version-code=([1-9][0-9]*)$/)?.[1])
+const buildRequested = Number.isInteger(versionCode) && versionCode <= 2_100_000_000
+if (args.length > 1 || (args.length === 1 && !buildRequested && !modes.has(args[0]))) {
+  throw new Error('仅支持 --check / --licenses / --install-sdk / --test，或不带参数构建 APK')
+}
 
 /** Check a filesystem candidate without treating missing optional tools as exceptions. @param {string | undefined} value */
 async function exists(value) { if (!value) return false; try { await fs.access(value); return true } catch { return false } }
@@ -79,6 +83,12 @@ async function gradle() {
 
 /** Report exact local prerequisites or build a signed debug APK for personal installation. */
 async function main() {
+  if (args.length === 0) {
+    const localPython = path.join(root, windows ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+    const python = await exists(localPython) ? localPython : windows ? 'python.exe' : 'python3'
+    await run(python, ['-X', 'utf8', path.join(root, 'packaging', 'build-android.py')], process.env)
+    return
+  }
   const { java, sdk, cli, env } = await environment()
   await fs.mkdir(cache, { recursive: true })
   try { await run(java, ['-version'], env) }
@@ -118,10 +128,17 @@ async function main() {
     const keytool = java === javaName ? windows ? 'keytool.exe' : 'keytool' : path.join(path.dirname(java), windows ? 'keytool.exe' : 'keytool')
     await run(keytool, ['-genkeypair', '-noprompt', '-keystore', keystore, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Raven Watcher Debug,O=Raven Watcher,C=CN'], env)
   }
-  await run(java, ['-classpath', await gradle(), 'org.gradle.launcher.GradleMain', '-p', path.join(root, 'android'), '--no-daemon', ':app:assembleDebug', ':app:lintDebug'], env)
+  await run(java, ['-classpath', await gradle(), 'org.gradle.launcher.GradleMain', '-p', path.join(root, 'android'), '--no-daemon',
+    `-PravenVersionCode=${versionCode}`, ':app:assembleDebug', ':app:lintDebug'], env)
+  const apkDirectory = path.join(root, 'android/app/build/outputs/apk/debug')
+  const metadata = JSON.parse(await fs.readFile(path.join(apkDirectory, 'output-metadata.json'), 'utf8'))
+  const apkName = 'app-debug.apk'
+  if (!metadata.elements?.some(item => item.outputFile === apkName && item.versionCode === versionCode && item.versionName === version)) {
+    throw new Error(`APK 版本与预期不符（versionName ${version}，versionCode ${versionCode}）。`)
+  }
   const output = path.join(root, 'release/android', `Raven-Watcher-${version}-native-debug.apk`)
   await fs.mkdir(path.dirname(output), { recursive: true })
-  await fs.copyFile(path.join(root, 'android/app/build/outputs/apk/debug/app-debug.apk'), output)
+  await fs.copyFile(path.join(apkDirectory, apkName), output)
   console.log(`APK 已生成：${output}\n个人安装调试版；更新安装请保留 .cache/android/raven-debug.keystore。`)
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1 })

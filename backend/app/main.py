@@ -99,6 +99,7 @@ def create_app(directory: Path, token: str, resources: Path, tool_python: str, d
         """Keep credentials only in memory and close owned tasks during shutdown."""
         app.state.api_keys = {}
         attachments.collect()
+        tools.cleanup_temporary_scripts()
         await folders.start()
         cognition.governance.task = asyncio.create_task(cognition.governance.loop())
         loop = asyncio.get_running_loop()
@@ -117,6 +118,7 @@ def create_app(directory: Path, token: str, resources: Path, tool_python: str, d
             while True:
                 await asyncio.sleep(3600)
                 diagnostics.cleanup()
+                tools.cleanup_temporary_scripts()
         loop.set_exception_handler(loop_error)
         cleaner = asyncio.create_task(clean_logs())
         diagnostics.write('backend_ready')
@@ -461,13 +463,21 @@ def create_app(directory: Path, token: str, resources: Path, tool_python: str, d
             raise HTTPException(409, "请先停止当前任务，再调整对话置顶")
         return storage.set_conversation_pinned(conversation_id, value.pinned)
 
+    @app.get("/conversations/{conversation_id}/workspace-files")
+    async def conversation_workspace_files(conversation_id: str) -> dict:
+        """Preview the current account's verified outputs before deleting a conversation."""
+        if not storage.conversation(conversation_id):
+            raise HTTPException(404, "会话不存在")
+        token, files = ChatDeletion(storage, manager, cognition, attachments, drafts).workspace_cleanup(conversation_id)
+        return {"token": token, "files": [path.name for path in files]}
+
     @app.delete("/conversations/{conversation_id}")
-    async def delete_conversation(conversation_id: str) -> dict:
+    async def delete_conversation(conversation_id: str, cleanup_token: str = Query(default="", max_length=64)) -> dict:
         """Cancel affected writers and remove history with source-dependent memory."""
         async with turn_lock:
             if not storage.conversation(conversation_id):
                 raise HTTPException(404, "会话不存在")
-            return await ChatDeletion(storage, manager, cognition, attachments, drafts).remove(conversation_id)
+            return await ChatDeletion(storage, manager, cognition, attachments, drafts).remove(conversation_id, cleanup_token=cleanup_token)
 
     @app.post('/conversations/{conversation_id}/messages/delete')
     async def delete_turns(conversation_id: str, value: DeleteTurnsInput) -> dict:

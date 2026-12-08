@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -84,21 +88,46 @@ func TestNativeWorkspaceWithPackagedBackend(t *testing.T) {
 		t.Fatal("accepted a missing library folder")
 	}
 
-	for _, name := range []string{"会议.txt", "项目.md"} {
-		path := filepath.Join(t.TempDir(), name)
-		if err := os.WriteFile(path, []byte("附件内容"), 0600); err != nil {
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{{"会议.txt", []byte("附件内容")}, {"图片.png", png}} {
+		path := filepath.Join(t.TempDir(), file.name)
+		if err := os.WriteFile(path, file.data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		attachment, err := uploadClipboardFile(ctx, process, path)
+		attachment, err := uploadNativeAttachment(ctx, process, path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var record struct{ ID, Name string }
-		if err := json.Unmarshal(attachment, &record); err != nil || record.ID == "" || record.Name != name {
+		var record struct {
+			ID, Name string
+			Size     int
+		}
+		if err := json.Unmarshal(attachment, &record); err != nil || record.ID == "" || record.Name != file.name || record.Size != len(file.data) {
 			t.Fatalf("invalid attachment response %s", attachment)
 		}
+		endpoint := fmt.Sprintf("http://127.0.0.1:%d/chat-attachments/%s/content", process.port, record.ID)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+process.token)
+		response, err := localBackendClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		download, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK || !bytes.Equal(download, file.data) {
+			t.Fatalf("downloaded %s differs from input, status %d: %v", file.name, response.StatusCode, err)
+		}
 	}
-	if _, err := uploadClipboardFile(ctx, process, filepath.Join(account, "missing.txt")); err == nil {
+	if _, err := uploadNativeAttachment(ctx, process, filepath.Join(account, "missing.txt")); err == nil {
 		t.Fatal("accepted a missing attachment")
 	}
 }

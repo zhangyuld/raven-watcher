@@ -7,6 +7,46 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.modules.tools.command_approval import CommandRequest, installed_git_roots
+from app.modules.tools.file_scope import is_private_file, private_data_roots
+
+
+_DIRECTORY_ARGUMENTS = {"-C", "-p", "--prefix", "--dir", "--cwd", "--directory", "--project-dir",
+                        "--working-directory", "--chdir", "--git-dir", "--work-tree", "--modules-dir", "--virtual-store-dir"}
+
+
+def enforce_command_directories(command: CommandRequest, roots: tuple[Path, ...]) -> None:
+    """Reject an effective working directory or explicit directory operand outside the workspace."""
+    from app.modules.runs.workspace import local_path
+
+    private = private_data_roots()
+
+    def check(value: str, base: Path | None = None) -> Path:
+        """Resolve one directory without following workspace aliases."""
+        target = local_path(value, base)
+        if not any(target.is_relative_to(root) and not is_private_file(target, root, private) for root in roots):
+            raise ValueError(f"命令目录超出工作区：{target}")
+        return target
+
+    directory = check(command.cwd)
+    for value in command.directory_overrides.values():
+        check(value, directory)
+    program = Path(command.executable).stem.casefold()
+    arguments = iter(command.arguments)
+    literal = False
+    for argument in arguments:
+        if argument == "--":
+            literal = True
+            continue
+        option, separator, value = argument.partition("=")
+        if not literal and option in _DIRECTORY_ARGUMENTS and (option != "-p" or program == "java"):
+            value = value if separator else next(arguments, "")
+            if not value:
+                raise ValueError(f"缺少命令目录参数 {option}")
+            target = check(value, directory)
+            if option == "-C":
+                directory = target
+        elif Path(argument).is_absolute() and Path(argument).is_dir():
+            check(argument, directory)
 
 # `node` is not trusted by itself: it only counts when it runs a package-manager entry.
 _MANAGER_ENTRIES = {

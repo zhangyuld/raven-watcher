@@ -10,9 +10,7 @@ import WelcomeForm from '@/views/settings/components/WelcomeForm.vue'
 import DiscussionSettingsForm from './DiscussionSettingsForm.vue'
 import { MULTI_PERSONA_DISCUSSION_ENABLED } from '@/config/features'
 const preferences = useSettingsStore()
-const account = useAccountStore()
 /** Automatic command approvals apply to the local administrator's tasks. */
-const canManageAutomaticApproval = computed(() => !webClient && !!account.state.account?.admin)
 /** Unsaved global preferences are local to this tab. */
 const emit = defineEmits<{ dirty: [value: boolean]; busy: [value: boolean] }>()
 const draft = ref<GlobalSettings | null>(null)
@@ -39,7 +37,6 @@ async function load(): Promise<void> {
 		const saved = preferences.settings
 		draft.value = saved ? structuredClone({
 			normalize_input: saved.normalize_input, cross_session_memory_enabled: saved.cross_session_memory_enabled ?? true,
-			...(canManageAutomaticApproval.value ? { auto_approve_safe_operations: saved.auto_approve_safe_operations ?? false } : {}),
 			tools_enabled: saved.tools_enabled, welcome_message: saved.welcome_message, general_prompt: saved.general_prompt ?? '',
 			discussion: { ...saved.discussion },
 		}) : null
@@ -114,13 +111,6 @@ onMounted(load)
 					<el-switch v-model="draft.tools_enabled" :disabled="state.saving" />
 					启用工具调用（模型需支持 function calling）
 				</div>
-				<template v-if="canManageAutomaticApproval">
-					<div class="option">
-						<el-switch v-model="draft.auto_approve_safe_operations" :disabled="state.saving" aria-label="帮我审批" />
-						帮我审批
-					</div>
-					<p class="muted">自动放行可核验的常规操作，无需确认或通知。敏感操作和无法核验的命令仍需审批。</p>
-				</template>
 				<div class="option">
 					<el-switch v-model="draft.cross_session_memory_enabled" :disabled="state.saving" aria-label="跨会话记忆" />
 					跨会话记忆

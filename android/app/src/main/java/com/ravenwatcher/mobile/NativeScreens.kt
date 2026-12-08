@@ -403,9 +403,10 @@ private fun ConversationScreen(state: NativeChatState, model: NativeChatModel, c
     action?.let { (operation, row) ->
         if (operation == ConversationAction.Rename) EditTextDialog("重命名对话", row.title, 100, { action = null }) {
             model.editConversation(row.id, "title", it)
-        } else ConfirmChatDeletion("删除对话？", "将删除「${row.title}」及其中的消息。", { action = null }) {
+        } else ConfirmConversationDeletion(row.id, "删除对话？", "将删除「${row.title}」及其中的消息。",
+            model.accountGateway(), { action = null }) { token ->
             action = null
-            model.deleteConversation(row.id)
+            model.deleteConversation(row.id, token)
         }
     }
     if (confirmDelete) ConfirmChatDeletion("删除 ${selectedTurns.size} 轮消息？",
@@ -768,6 +769,38 @@ private fun MessageBubble(message: MobileMessage, api: NativeGateway?, editable:
             NativeMessageMeta(message, editable, selecting, edit, select, extractions)
         }
     }
+}
+
+/** Offer verified workspace files when deleting an entire conversation. */
+@Composable
+internal fun ConfirmConversationDeletion(id: String, title: String, detail: String, gateway: NativeGateway?,
+                                         dismiss: () -> Unit, confirm: (String?) -> Unit) {
+    var preview by remember(id) { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var loading by remember(id) { mutableStateOf(true) }
+    var cleanup by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(id, gateway) {
+        try {
+            preview = gateway?.conversationWorkspaceFiles(id)
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+        } finally { loading = false }
+    }
+    AlertDialog(dismiss, title = { Text(title) }, text = {
+        Column {
+            Text(detail)
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            preview?.second?.takeIf { it.isNotEmpty() }?.let { files ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(cleanup, { cleanup = it })
+                    Text("同时移除 ${files.size} 个关联的工作区生成文件")
+                }
+                Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                    files.forEach { Text(it) }
+                }
+            }
+        }
+    }, confirmButton = { Button({ confirm(preview?.first?.takeIf { cleanup }) }, enabled = !loading) { Text("删除") } },
+        dismissButton = { TextButton(dismiss) { Text("取消") } })
 }
 
 /** Confirm destructive chat actions with their target and a distinct delete button. */

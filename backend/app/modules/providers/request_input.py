@@ -1,5 +1,6 @@
 """Project the outgoing provider input into account-local, displayable text."""
 
+import json
 import re
 from typing import Any, Literal
 
@@ -48,6 +49,15 @@ def tool_call_entry(function: dict) -> ModelInputEntry:
     """Show the function name and the text arguments sent back to the model."""
     name = function.get("name", "")
     arguments = input_text(function.get("arguments"))
+    if name == "run_python" and arguments:
+        try:
+            values = json.loads(arguments)
+        except ValueError:
+            arguments = "[未解析的 Python 工具参数]"
+        else:
+            if isinstance(values, dict) and "source" in values:
+                values["source"] = "[一次性脚本]"
+                arguments = json.dumps(values, ensure_ascii=False)
     return ModelInputEntry(role="tool_call", content=f"{name}\n{arguments}".rstrip())
 
 

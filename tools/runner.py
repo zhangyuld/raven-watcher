@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -12,8 +13,12 @@ import sys
 def main() -> None:
     """Read JSON parameters and emit only the tool's JSON result."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from raven_guard import install_skill_write_guard
+    from raven_guard import install, install_scoped_read_guard, install_skill_write_guard
     install_skill_write_guard()
+    install_scoped_read_guard(sys.argv[1])
+    if os.environ.get("RAVEN_WRITE_ROOTS"):
+        from raven_command import install_command_approval, track_output
+        install(approve_command=install_command_approval(Path(sys.argv[1])), track_output=track_output)
     arguments = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     with contextlib.redirect_stdout(io.StringIO()):
         if len(sys.argv) > 2:

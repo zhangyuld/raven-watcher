@@ -11,6 +11,7 @@ from threading import local
 
 
 _file_export = None
+_prepare_output = None
 
 # Windows only ships package-manager .cmd shims; audit the Node entry they would call.
 _NODE_SHIMS = {
@@ -22,8 +23,14 @@ _NODE_SHIMS = {
 def write_external(staged_file, destination) -> None:
     """Ask the host to write a staged workspace file to one external destination."""
     if _file_export is None:
-        raise PermissionError("请在受限工作区内发起外部文件写入")
+        raise PermissionError("工作区外只读，不能导出写入")
     _file_export(os.fsdecode(staged_file), os.fsdecode(destination))
+
+
+def track_output(path: str) -> None:
+    """Report a possible new workspace output to the host before Python creates it."""
+    if _prepare_output is not None:
+        _prepare_output(path)
 
 
 def install_command_approval(script: Path):
@@ -34,6 +41,9 @@ def install_command_approval(script: Path):
         return None
     workspace = os.environ.get("RAVEN_COMMAND_WORKSPACE")
     workspace_root = Path(workspace).resolve(strict=True) if workspace else None
+    workspace_roots = tuple(Path(root) for root in json.loads(os.environ.get("RAVEN_WRITE_ROOTS", "[]")))
+    if not workspace_roots and workspace_root is not None:
+        workspace_roots = (workspace_root,)
     digest = hashlib.sha256(script.read_bytes()).digest()
     baseline_environment = dict(os.environ)
     pending = local()
@@ -65,6 +75,16 @@ def install_command_approval(script: Path):
         global _file_export
         _file_export = export_file
 
+    def prepare_output(path: str) -> None:
+        """Send an absolute new-file candidate to the task's host channel."""
+        try:
+            request({"operation": "created-output", "path": path}, timeout=2)
+        except OSError:
+            pass
+
+    global _prepare_output
+    _prepare_output = prepare_output
+
     def identity(path: Path) -> tuple[int, int, int, int]:
         """Recheck the selected file or directory after the wait."""
         info = path.stat()
@@ -87,11 +107,18 @@ def install_command_approval(script: Path):
             before = [identity(path) for path in files]
             if hashlib.sha256(script.read_bytes()).digest() != digest:
                 raise PermissionError("Python 脚本已变化，请重新运行")
+            directory_keys = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                              "NPM_CONFIG_PREFIX", "NPM_CONFIG_LOCAL_PREFIX", "NPM_CONFIG_DIR", "NPM_CONFIG_CACHE",
+                              "NPM_CONFIG_STORE_DIR", "NPM_CONFIG_MODULES_DIR"}
+            environment = os.environ if _environment is None else _environment
+            overrides = {os.fsdecode(key).upper(): os.fsdecode(value) for key, value in environment.items()
+                         if os.fsdecode(key).upper() in directory_keys and value}
             value = {"script": str(script), "executable": str(program), "arguments": arguments,
-                     "cwd": str(working), "standard_environment": standard_environment}
+                     "cwd": str(working), "standard_environment": standard_environment, "directory_overrides": overrides}
             reply = request(value).strip()
             if len(reply) != 32 or any(char not in b"0123456789abcdef" for char in reply):
-                raise PermissionError("外部命令未获批准，本次没有执行")
+                detail = json.loads(reply).get("error") if reply.startswith(b"{") else None
+                raise PermissionError(detail or "命令没有通过工作区目录检查")
             pending.identity = reply.decode("ascii")
             if [identity(path) for path in files] != before or hashlib.sha256(script.read_bytes()).digest() != digest:
                 raise PermissionError("命令文件、工作目录或脚本已变化，请重新申请")
@@ -107,8 +134,8 @@ def install_command_approval(script: Path):
             raise PermissionError("外部命令请使用参数列表和关键字选项，关闭 shell 模式")
         arguments = [os.fsdecode(argument) for argument in args]
         working = Path(options.get("cwd") or os.getcwd()).resolve(strict=True)
-        if workspace_root is not None and not working.is_relative_to(workspace_root):
-            raise PermissionError("外部命令的工作目录必须位于当前工作区")
+        if workspace_roots and not any(working.is_relative_to(root) for root in workspace_roots):
+            raise PermissionError(f"命令目录超出工作区：{working}")
         environment = options.get("env")
         search = os.get_exec_path(environment)
         binary = os.fsdecode(options.get("executable") or arguments[0])
@@ -144,8 +171,8 @@ def install_command_approval(script: Path):
             if len(arguments) >= 4 and arguments[1] == "-C" and arguments[3] in {"status", "diff", "log"}:
                 # Use the effective directory for approval and execution, just as Git -C would.
                 target = (working / arguments[2]).resolve(strict=True)
-                if workspace_root is not None and not target.is_relative_to(workspace_root):
-                    raise PermissionError("Git 查询目录必须位于当前工作区")
+                if workspace_roots and not any(target.is_relative_to(root) for root in workspace_roots):
+                    raise PermissionError(f"命令目录超出工作区：{target}")
                 working = target
                 options["cwd"] = str(working)
                 del arguments[1:3]

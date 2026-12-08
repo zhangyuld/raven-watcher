@@ -81,7 +81,7 @@ export function installBrowserBridge(): void {
     testWebSettings: params => rpc({ command: 'testWebSettings', params }),
     copyText: text => navigator.clipboard.writeText(text),
     openSource: async url => { const target = new URL(url); if (!['http:', 'https:'].includes(target.protocol)) throw new Error('链接不支持'); window.open(target.href, '_blank', 'noopener,noreferrer') },
-    importClipboardFiles: async () => [], openDataFolder: unsupported, openKnowledgeFolder: unsupported, chooseWorkspace: unsupported,
+    importClipboardFiles: async () => [], chooseChatAttachments: unsupported, openDataFolder: unsupported, openKnowledgeFolder: unsupported, chooseWorkspace: unsupported,
     clientDownloads: { read: unsupported, choose: unsupported, save: unsupported, change: unsupported, saveOrigin: unsupported },
     openOriginalDocument: window.ravenRemoteDesktop?.openOriginalDocument,
     onTaskNoticeOpen: window.ravenRemoteDesktop?.onTaskNoticeOpen,

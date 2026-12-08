@@ -1,5 +1,12 @@
 import { getTransport, request, responseError } from '@/http/request'
-import type { ChatAttachment } from '@/types/chat'
+import type { ChatAttachment, NativeAttachmentResult } from '@/types/chat'
+
+/** Maximum remaining attachment slots for the native file picker. */
+interface ChooseChatAttachmentsParams { limit: number }
+/** Import files selected through the trusted Windows picker. */
+export function chooseChatAttachments({ limit }: ChooseChatAttachmentsParams): Promise<NativeAttachmentResult[]> {
+  return window.desktop.chooseChatAttachments(limit)
+}
 
 /** Bounded reading view and per-file excerpt from the stored extraction. */
 export interface AttachmentPreviewResult {

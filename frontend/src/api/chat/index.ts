@@ -51,9 +51,19 @@ interface RenameConversationParams { conversationId: string; title: string }
 export function renameConversation(params: RenameConversationParams): Promise<Conversation> { return request(`/conversations/${encodeURIComponent(params.conversationId)}/title`, { method: 'PUT', body: { title: params.title } }) }
 
 /** Stopped conversation whose complete local history should be removed. */
-interface DeleteConversationParams { conversationId: string }
+interface DeleteConversationParams { conversationId: string; cleanupToken?: string }
 /** Delete a conversation together with all saved messages and tasks. */
-export function deleteConversation(params: DeleteConversationParams): Promise<{ deleted: boolean }> { return request(`/conversations/${encodeURIComponent(params.conversationId)}`, { method: 'DELETE' }) }
+export function deleteConversation(params: DeleteConversationParams): Promise<{ deleted: boolean; workspace_cleanup_skipped?: boolean }> {
+  const query = params.cleanupToken ? `?cleanup_token=${encodeURIComponent(params.cleanupToken)}` : ''
+  return request(`/conversations/${encodeURIComponent(params.conversationId)}${query}`, { method: 'DELETE' })
+}
+
+/** Conversation whose generated workspace files are being considered for cleanup. */
+interface ConversationWorkspaceFilesParams { conversationId: string }
+/** Load the generated files and preview token for the deletion confirmation. */
+export function conversationWorkspaceFiles(params: ConversationWorkspaceFilesParams): Promise<{ files: string[]; token: string }> {
+  return request(`/conversations/${encodeURIComponent(params.conversationId)}/workspace-files`)
+}
 
 /** Complete turns selected by their original user-message IDs. */
 interface DeleteTurnsParams { conversationId: string; turnIds: string[] }
