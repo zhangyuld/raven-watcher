@@ -316,7 +316,10 @@ func main() {
 	var corners sync.Once
 	err = wails.Run(&options.App{
 		Title: appTitle, Width: 1240, Height: 820, MinWidth: 1220, MinHeight: 530, Frameless: true,
-		Windows:     &windows.Options{WindowClassName: mainWindowClass, WebviewUserDataPath: filepath.Join(root, "webview2")},
+		Windows: &windows.Options{
+			WindowClassName: mainWindowClass, WebviewUserDataPath: filepath.Join(root, "webview2"),
+			DisableFramelessWindowDecorations: !supportsNativeWindowCorners(),
+		},
 		AssetServer: &assetserver.Options{Assets: dist, Middleware: app.serve},
 		Bind:        []interface{}{app},
 		SingleInstanceLock: &options.SingleInstanceLock{
@@ -329,7 +332,7 @@ func main() {
 		},
 		OnStartup: app.startup,
 		OnDomReady: func(ctx context.Context) {
-			corners.Do(func() { roundMainWindow(ctx) })
+			corners.Do(styleMainWindow)
 			app.notificationInit.Do(func() {
 				if err := runtime.InitializeNotifications(ctx); err != nil {
 					log.Printf("初始化桌面通知: %v", err)

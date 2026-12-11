@@ -231,7 +231,10 @@ func main() {
 	var corners sync.Once
 	err = wails.Run(&options.App{
 		Title: hostTitle, Width: 1240, Height: 820, MinWidth: 1220, MinHeight: 530, Frameless: true,
-		Windows:     &windows.Options{WindowClassName: mainWindowClass, WebviewUserDataPath: filepath.Join(directory, "webview2")},
+		Windows: &windows.Options{
+			WindowClassName: mainWindowClass, WebviewUserDataPath: filepath.Join(directory, "webview2"),
+			DisableFramelessWindowDecorations: !supportsNativeWindowCorners(),
+		},
 		AssetServer: &assetserver.Options{Assets: shell, Middleware: host.serve}, Bind: []interface{}{host},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: "42ff4b78-87cb-494e-be56-28fdaf992d59",
@@ -244,8 +247,8 @@ func main() {
 				}
 			},
 		},
-		OnDomReady: func(ctx context.Context) { corners.Do(func() { roundMainWindow(ctx) }) },
-		OnStartup: host.startup, OnBeforeClose: host.beforeClose, OnShutdown: host.shutdown,
+		OnDomReady: func(context.Context) { corners.Do(styleMainWindow) },
+		OnStartup:  host.startup, OnBeforeClose: host.beforeClose, OnShutdown: host.shutdown,
 	})
 	if err != nil {
 		log.Fatal(err)
