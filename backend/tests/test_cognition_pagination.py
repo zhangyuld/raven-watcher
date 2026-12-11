@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from app.infrastructure.storage import Storage
@@ -95,6 +96,57 @@ class CognitionPaginationTests(unittest.TestCase):
             unknown = self.client.get(path, params={'owner_scope': 'unassigned', 'page_size': 200}).json()
             self.assertEqual(unknown['total'], total - 3)
             self.assertTrue(all(item['scope_owners'] is None for item in unknown['items']))
+
+    def test_memory_page_reads_conflict_candidates_once(self):
+        """Keep conflicts outside the current filter while excluding inactive or unrelated assertions."""
+        shared = {'category': 'Project', 'key': 'Location', 'content': 'selected', 'expires_at': ''}
+        with self.db:
+            self.seed('selected', 'memory', shared, 'pending')
+            self.seed('another-page', 'memory', {**shared, 'category': 'PROJECT', 'key': 'location', 'content': 'different'})
+            self.seed('same-content', 'memory', shared)
+            self.seed('other-owner', 'memory', {**shared, 'content': 'different', 'persona_id': 'p2'})
+            self.seed('expired', 'memory', {**shared, 'content': 'different', 'expires_at': '2020-01-01T00:00:00+00:00'})
+            self.seed('other-pending', 'memory', {**shared, 'content': 'different'}, 'pending')
+        with patch.object(self.repo, 'summaries', wraps=self.repo.summaries) as summaries:
+            response = self.client.get('/cognition/memories', params={'status': 'pending'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(sum(call.args == ('memory', 'facts') for call in summaries.call_args_list), 1)
+        items = {item['id']: item['conflicts'] for item in response.json()['items']}
+        self.assertEqual(items['selected'], [{'id': 'another-page', 'content': 'different'}])
+        self.assertEqual(items['other-pending'], [{'id': 'same-content', 'content': 'selected'}])
+
+    def test_graph_list_batches_page_details(self):
+        """Keep full evidence, latest history and endpoint ownership within a fixed SQL budget."""
+        notifications = []
+        self.repo.on_changed = lambda: notifications.append(True)
+        with self.db:
+            self.repo.scopes.write('entity', 'e0', ['p1'])
+            stamp = '2026-01-01T00:00:00+00:00'
+            self.db.execute('INSERT INTO cognition_sources VALUES (?,?,?,?,?,?,?)',
+                            ('retained', 'manual', 'retention:r0', 'Retained', '', '', stamp))
+            self.db.executemany('INSERT INTO cognition_evidence VALUES (?,?)',
+                                [('r0', 'retained'), ('e0', 'retained')])
+            for revision in range(12):
+                self.repo.audit('r0', 'relation', 'edited', {'revision': revision}, {}, {'kind': 'manual', 'origin_id': ''})
+        for kind, domain, identity in [('entity', 'entities', 'e0'), ('relation', 'relations', 'r0')]:
+            with self.subTest(kind=kind):
+                expected = self.repo.get(identity, kind)
+                queries = []
+                self.db.set_trace_callback(queries.append)
+                try:
+                    response = self.client.get(f'/cognition/{domain}', params={'page_size': 200})
+                finally:
+                    self.db.set_trace_callback(None)
+                self.assertEqual(response.status_code, 200)
+                self.assertLess(len(queries), 50)
+                # A relation page of 200 excludes the oldest seeded relations.
+                search = self.client.get(f'/cognition/{domain}', params={'query': identity, 'page_size': 200}).json()
+                self.assertEqual(next(item for item in search['items'] if item['id'] == identity), expected)
+        self.assertEqual(notifications, [])
+        with self.db:
+            self.db.execute("DELETE FROM cognition_evidence WHERE owner_id='e1'")
+        self.assertEqual(self.client.get('/cognition/entities').status_code, 200)
+        self.assertEqual(notifications, [True])
 
     def test_pages_cover_all_three_domains_and_clamp_deleted_tail(self):
         """Fifty-row pages preserve order/count and can reach records beyond the old 200-row cut."""

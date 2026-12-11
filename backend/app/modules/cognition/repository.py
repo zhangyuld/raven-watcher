@@ -303,6 +303,14 @@ class CognitionRepository:
                                ' FROM cognition_records r' + quality_join + owner_join + ' WHERE r.kind=?' + scope +
                                ' ORDER BY r.created_at DESC,r.sequence DESC', params).fetchall()
         names = {row['id']: json.loads(row['value'])['name'] for row in self.db.execute("SELECT id,value FROM cognition_records WHERE kind='entity'")} if kind == 'relation' else {}
+        retention: dict[str, set[str]] = {}
+        if rows and kind in {'memory', 'entity', 'relation'}:
+            for row in self.db.execute(
+                """SELECT e.owner_id,s.origin_id FROM cognition_sources s
+                   JOIN cognition_all_evidence e ON e.source_id=s.id
+                   WHERE s.kind='manual' AND s.origin_id LIKE 'retention:%'"""
+            ):
+                retention.setdefault(row['owner_id'], set()).add(row['origin_id'])
         stamp = now()
         items = []
         for row in rows:
@@ -319,21 +327,91 @@ class CognitionRepository:
                 item['subject'] = names.get(item['subject_id'], '已删除实体')
                 item['object'] = names.get(item['object_id'], '已删除实体')
             if kind in {'memory', 'entity', 'relation'}:
-                origins = [value[0] for value in self.db.execute("SELECT s.origin_id FROM cognition_sources s JOIN cognition_all_evidence e ON e.source_id=s.id WHERE e.owner_id=? AND s.kind='manual' AND s.origin_id LIKE 'retention:%'", (item['id'],))]
-                item['retained'] = 'retention:' + item['id'] in origins
-                item['retained_by_relation'] = any(origin != 'retention:' + item['id'] for origin in origins)
+                origins = retention.get(item['id'], ())
+                own_origin = 'retention:' + item['id']
+                item['retained'] = own_origin in origins
+                item['retained_by_relation'] = any(origin != own_origin for origin in origins)
             items.append(item)
         return items
 
+    def _load_graph_page_details(self, page_items: list[dict], kind: str) -> None:
+        """Load source evidence, recent history and endpoint metadata for one graph page."""
+        if not page_items:
+            return
+        records = {item['id']: item for item in page_items}
+        for item in page_items:
+            item.update(sources=[], history=[])
+        identities = json.dumps(list(records))
+        for row in self.db.execute(
+            """SELECT e.owner_id,s.* FROM cognition_all_evidence e
+               JOIN cognition_sources s ON s.id=e.source_id
+               WHERE e.owner_id IN (SELECT value FROM json_each(?))
+               ORDER BY e.owner_id,e.source_id""", (identities,)
+        ):
+            source = dict(row)
+            records[source.pop('owner_id')]['sources'].append(source)
+        for row in self.db.execute(
+            """SELECT * FROM (
+                   SELECT *,row_number() OVER (PARTITION BY record_id ORDER BY rowid DESC) AS position
+                   FROM cognition_changes WHERE record_id IN (SELECT value FROM json_each(?))
+               ) WHERE position<=10 ORDER BY record_id,position""", (identities,)
+        ):
+            change = dict(row)
+            change.pop('position')
+            for key in ('before_value', 'after_value'):
+                change[key] = json.loads(change[key])
+            records[change['record_id']]['history'].append(change)
+        if kind == 'relation':
+            endpoint_ids = {item[key] for item in page_items for key in ('subject_id', 'object_id')}
+            endpoints = {}
+            for row in self.db.execute(
+                """SELECT r.id,r.value,s.owners FROM cognition_records r
+                   LEFT JOIN recall_scopes s ON s.kind=r.kind AND s.identity=r.id
+                   WHERE r.kind='entity' AND r.id IN (SELECT value FROM json_each(?))""",
+                (json.dumps(sorted(endpoint_ids)),)
+            ):
+                value = json.loads(row['value'])
+                endpoints[row['id']] = {'name': value['name'], 'entity_type': value['entity_type'],
+                                        'scope_owners': json.loads(row['owners']) if row['owners'] is not None else None}
+            for item in page_items:
+                for side in ('subject', 'object'):
+                    endpoint = endpoints.get(item[f'{side}_id'])
+                    if endpoint:
+                        item[f'{side}_entity'] = endpoint
+
     def conflicts(self, fact: dict) -> list[dict]:
         """Compare lightweight active assertions with the same owner, category and key."""
-        return [{"id": item["id"], "content": item["content"]} for item in self.summaries("memory", "facts") if item["id"] != fact["id"] and item.get('persona_id', '') == fact.get('persona_id', '') and self.active(item) and item["category"].casefold() == fact["category"].casefold() and item["key"].casefold() == fact["key"].casefold() and item["content"] != fact["content"]]
+        return self._memory_conflicts([fact])[fact['id']]
+
+    def _memory_conflicts(self, facts: list[dict]) -> dict[str, list[dict]]:
+        """Read active assertions once and match conflicts for the requested facts."""
+        if not facts:
+            return {}
+
+        def group_key(item: dict) -> tuple[str, str, str]:
+            """Group assertions by owner and case-insensitive category and key."""
+            return item.get('persona_id', ''), item['category'].casefold(), item['key'].casefold()
+
+        groups: dict[tuple[str, str, str], list[dict]] = {group_key(fact): [] for fact in facts}
+        for item in self.summaries('memory', 'facts'):
+            key = group_key(item)
+            if key in groups and self.active(item):
+                groups[key].append(item)
+        return {
+            fact['id']: [
+                {'id': item['id'], 'content': item['content']}
+                for item in groups[group_key(fact)]
+                if item['id'] != fact['id'] and item['content'] != fact['content']
+            ]
+            for fact in facts
+        }
 
     def list(self, kind: str, query: str = "", status: str = "", area: str = "all", persona_id: str = '__all__', page: int = 1, page_size: int = 50, *, eligible: bool = False, exclude_id: str = '', entity_id: str = '', owner_scope: str = '') -> dict:
         """Filter by any comma-separated status and hydrate the requested page."""
         if page < 1 or page_size < 1 or page_size > 200:
             raise ValueError('分页参数无效')
-        self.reconcile()
+        graph_record = kind in {'entity', 'relation'}
+        self.reconcile(notify_unchanged=not graph_record)
         statuses = set(status.split(',')) if status else set()
         items = [item for item in self.summaries(kind, area, owner_scope=owner_scope)
                  if (kind != 'memory' or persona_id == '__all__' or item.get('persona_id', '') == persona_id)
@@ -342,13 +420,15 @@ class CognitionRepository:
                  and (not entity_id or kind == 'relation' and entity_id in (item['subject_id'], item['object_id']))]
         total = len(items)
         page = min(page, max(1, (total + page_size - 1) // page_size))
-        selected = []
-        for summary in items[(page - 1) * page_size:page * page_size]:
-            item = self.get(summary['id'], kind)
-            selected.append(item)
+        selected = items[(page - 1) * page_size:page * page_size]
+        if graph_record:
+            self._load_graph_page_details(selected, kind)
+        else:
+            selected = [self.get(summary['id'], kind) for summary in selected]
         if kind == 'memory':
+            conflicts_by_id = self._memory_conflicts(selected)
             for item in selected:
-                item['conflicts'] = self.conflicts(item)
+                item['conflicts'] = conflicts_by_id[item['id']]
         return {'items': selected, 'total': total, 'page': page, 'page_size': page_size}
 
     def matches(self, fact: dict, query: str) -> bool:
