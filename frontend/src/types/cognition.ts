@@ -47,7 +47,7 @@ export interface CognitionPageChange { page: number; pageSize: number }
 export type GraphCanvasNode = Pick<GraphEntity, 'id' | 'name' | 'entity_type' | 'aliases' | 'scope_owners'>
 /** Lightweight directed edge, independent of management-list pages. */
 export type GraphCanvasEdge = Pick<GraphRelation, 'id' | 'subject_id' | 'object_id' | 'subject' | 'object' | 'predicate' | 'note'>
-/** Complete confirmed graph rendered by G6 Canvas without a list-page limit. */
+/** Complete confirmed graph without a list-page limit. */
 export interface GraphView { entities: GraphCanvasNode[]; relations: GraphCanvasEdge[]; truncated: boolean }
 /** Independent graph workspace views and their retained local filters. */
 export type GraphTab = 'graph' | 'entities' | 'relations'

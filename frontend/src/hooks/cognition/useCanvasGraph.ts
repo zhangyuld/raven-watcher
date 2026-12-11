@@ -8,7 +8,7 @@ import { entityLabel } from './entityLabels'
 import { useSettingsStore } from '@/stores/settings'
 
 /** Module-local canvas input; selection remains owned by the workspace. */
-interface CanvasInput { host: Ref<HTMLElement | undefined>; data: () => GraphView; selected: () => string | undefined; select: (id: string) => void; wheelZoom: () => boolean }
+interface CanvasInput { host: Ref<HTMLElement | undefined>; data: () => GraphView; selected: () => string | undefined; select: (id: string) => void; wheelZoom: () => boolean; enabled?: () => boolean }
 /** Read-only canvas coordinates support parent integration and interaction verification. */
 export interface CanvasSnapshot { zoom: number; settling: boolean; markerSize: number; nodes: { id: string; name: string; x: number; y: number }[]; edges: { id: string; x: number; y: number }[] }
 /** Own one G6 canvas, cancellable layout worker and retained viewport. */
@@ -101,7 +101,8 @@ export function useCanvasGraph(input: CanvasInput) {
     const lookup = new Map(nodes.map(node => [node.id, node]))
     return { zoom: current.getZoom(), settling: drag.active(), markerSize: GRAPH_NODE_SIZE, nodes, edges: input.data().relations.map(edge => { const source = lookup.get(edge.subject_id)!, target = lookup.get(edge.object_id)!; return { id: edge.id, x: (source.x + target.x) / 2, y: (source.y + target.y) / 2 } }) }
   }
-  onMounted(async () => {
+  /** Mount G6 only when selected as the compatibility renderer. */
+  async function mount(): Promise<void> {
     try {
       const { Graph, NodeEvent, EdgeEvent, GraphEvent } = await import('@antv/g6')
       if (disposed || !input.host.value) return
@@ -127,7 +128,9 @@ export function useCanvasGraph(input: CanvasInput) {
       theme = new MutationObserver(() => enqueue(paint)); theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] })
       layout()
     } catch (reason) { error.value = String(reason); loading.value = false }
-  })
+  }
+  onMounted(() => { if (input.enabled?.() ?? true) void mount() })
+  watch(() => input.enabled?.() ?? true, enabled => { if (enabled) void mount() }, { flush: 'post' })
   watch(input.data, () => layout(), { deep: false })
   watch(input.selected, () => enqueue(selection))
   onBeforeUnmount(() => { disposed = true; revision++; drag.cancel(); worker?.terminate(); resize?.disconnect(); theme?.disconnect(); graph?.destroy(); graph = undefined })
